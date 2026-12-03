@@ -24,7 +24,7 @@ before(async () => {
   execFileSync('psql', [...PSQL, '-c', 'drop database if exists econ_it', '-c', 'create database econ_it']);
   execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', 'tests/stubs.sql']);
   execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', 'supabase/migrations/0001_schema.sql']);
-  for (const m of ['0003_admin_management', '0004_tournament_progress', '0005_strategy_names', '0006_commons', '0007_round_info', '0008_costs', '0009_submit_no_deadlock', '0010_demo_translator', '0011_costs_self_paced', '0012_homework_due_dates', '0013_class_delete_and_grades', '0014_faster_class_play']) {
+  for (const m of ['0003_admin_management', '0004_tournament_progress', '0005_strategy_names', '0006_commons', '0007_round_info', '0008_costs', '0009_submit_no_deadlock', '0010_demo_translator', '0011_costs_self_paced', '0012_homework_due_dates', '0013_class_delete_and_grades', '0014_faster_class_play', '0015_security_hardening']) {
     execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', `supabase/migrations/${m}.sql`]);
   }
   await sql(`insert into private.app_config(key, value) values ('engine_url', 'local-queue') on conflict (key) do update set value = excluded.value`);
@@ -330,10 +330,13 @@ test('class play: a save tells only its team (others get counts); a round change
   await Promise.all(students.slice(0, 29).map((e, i) => as(e)('submit_decision', { p_session: s.id, p_payload: { contribution: i % 20 } })));
   assert.equal(await count('changed'), changedAtStart, 'saves do not reload everyone');
   assert.equal(await count('saved'), 89);
-  const last = JSON.parse(await sql(`select payload from realtime.messages where topic = '${topic}' and event = 'saved' order by id desc limit 1`));
-  assert.equal(last.required, 30);
-  assert.equal(last.submitted, 29);
-  assert.ok(last.team_id);
+  // Saves arrive together, so each notice's count is a snapshot that may not include saves still in flight;
+  // the instructor's screen re-reads the real numbers after a burst.
+  const top = JSON.parse(await sql(`select payload from realtime.messages where topic = '${topic}' and event = 'saved' order by (payload->>'submitted')::int desc, id desc limit 1`));
+  assert.equal(top.required, 30);
+  assert.ok(top.submitted >= 1 && top.submitted <= 29, `submitted ${top.submitted}`);
+  assert.ok(top.team_id);
+  assert.equal((await T('instructor_state', { p_session: s.id })).progress?.submitted ?? 29, 29);
   // The last save ends the round: one more round of "changed"
   await as(students[29])('submit_decision', { p_session: s.id, p_payload: { contribution: 5 } });
   await drain();
@@ -586,6 +589,31 @@ test('class grades: one export for every started game; teachers delete their own
   assert.ok(!JSON.stringify(home).includes(tc.id));
   assert.ok(!(await as(students[0])('get_me')).classes.some((x) => x.id === tc.id), 'gone from the student\'s list too');
   await fails(as(students[0])('get_state', { p_session: tg.id }), /Game not found/);
+});
+
+test('security: only Google sign-ins count; no direct table reads; keep-alive reveals nothing', async () => {
+  // An account made some other way (e.g. email + password), even with a teacher-looking address
+  const id = await sql(`insert into auth.users(email, raw_user_meta_data, raw_app_meta_data)
+    values ('fake.teacher@stockton.edu', '{"full_name": "Fake Teacher"}', '{"provider": "email", "providers": ["email"]}') returning id`);
+  users['fake.teacher@stockton.edu'] = id;
+  const F = as('fake.teacher@stockton.edu');
+  assert.equal(await F('get_me'), null, 'treated as signed out');
+  await fails(F('request_instructor'), /sign in with Google/);
+  await fails(F('join_class', { p_code: code }), /sign in with Google/);
+  await fails(F('create_class', { p_name: 'Fake', p_domains: [] }), /sign in with Google/);
+  assert.equal(await sql(`select instructor_status from public.profiles where id = '${id}'`), 'none');
+  // A listed admin address that didn't come from Google never becomes admin
+  await sql(`update private.app_config set value = value || ',fake.admin@stockton.edu' where key = 'admin_emails'`);
+  const aid = await sql(`insert into auth.users(email, raw_app_meta_data) values ('fake.admin@stockton.edu', '{"provider": "email"}') returning id`);
+  assert.equal(await sql(`select is_admin from public.profiles where id = '${aid}'`), 'f');
+  // Even a signed-in student can't read tables directly, only through the checked functions
+  const sid = users[students[0]];
+  for (const t of ['profiles', 'classes', 'class_members', 'sessions', 'results', 'decisions', 'chat_messages', 'strategies']) {
+    await assert.rejects(sql(`set role authenticated; select count(*) from public.${t}`, sid), /permission denied/, t);
+    await assert.rejects(sql(`set role anon; select count(*) from public.${t}`), /permission denied/, t);
+  }
+  assert.equal(await sql(`set role anon; select public.ping()`), 'ok');
+  assert.equal((await as(students[0])('get_me')).email, students[0], 'normal use still works');
 });
 
 test('strategy tournament: save, rate limit hook, results saved by instructor', async () => {

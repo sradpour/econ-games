@@ -1,5 +1,5 @@
 // Cartoon scene banners, one per game. Flat shapes with thick outlines, drawn in SVG so they stay crisp and light.
-import { raw } from '../lib/dom.js';
+import { raw, esc } from '../lib/dom.js';
 
 const O = '#2A1B4A'; // outline
 const sw = 'stroke="#2A1B4A" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"';
@@ -27,7 +27,7 @@ function shop(x, w, h, body, awning, sign) {
 }
 
 function market(kind, product) {
-  const label = (product || 'shop').toUpperCase().slice(0, 7);
+  const label = esc(String(product || 'shop').toUpperCase().slice(0, 7));
   let shops;
   if (kind === 'monopoly') {
     shops = shop(108, 104, 78, '#3B5BFF', '#FFD23F', label) + `<path d="M150 14 l6 -8 l6 8 l6 -8 l6 8 v8 h-24 z" fill="#FFD23F" ${sw}/>`;
@@ -100,7 +100,7 @@ function books(c) {
   return `${sky('#FFE9C7', '#FFF7E3')}
     <path d="M0 100 H320 V120 H0 Z" fill="#C98A4B" ${sw}/>
     <g transform="rotate(-4 75 60)"><path d="M36 14 H112 V100 l-6 -5 -6 5 -6 -5 -6 5 -6 -5 -6 5 -6 -5 -6 5 -6 -5 -6 5 -6 -5 -6 5 Z" fill="#fff" ${sw}/>
-      <text x="74" y="25" font-size="8" font-family="Lilita One, sans-serif" fill="${O}" text-anchor="middle">${String(c.business || 'BILLS').toUpperCase().slice(0, 12)}</text>${lines}</g>
+      <text x="74" y="25" font-size="8" font-family="Lilita One, sans-serif" fill="${O}" text-anchor="middle">${esc(String(c.business || 'BILLS').toUpperCase().slice(0, 12))}</text>${lines}</g>
     <g ${sw}><rect x="130" y="16" width="92" height="74" rx="6" fill="#1F6B45"/><rect x="136" y="22" width="80" height="62" rx="3" fill="#2E8B57"/></g>
     <path d="M146 76 V30 M146 76 H208" stroke="#E6F6DF" stroke-width="2.4" stroke-linecap="round"/>
     <path d="M150 74 H160 V64 H170 V56 H180 V46 H190 V38 H202" fill="none" stroke="#FFD23F" stroke-width="3.4" stroke-linejoin="round"/>
