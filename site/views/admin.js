@@ -25,6 +25,14 @@ export function renderAdmin() {
         <button data-action="set-instructor" data-id="${i.id}" data-status="rejected">Decline</button></span></li>`)}</ul>`}
     </section>
     <section class="card"><h2>Instructors</h2>
+      <form class="inline" data-action="admin-add-instructor">
+        <input name="email" type="email" required placeholder="teacher@school.edu" aria-label="Instructor email" autocomplete="off">
+        <button type="submit" class="primary">Add instructor</button>
+      </form>
+      <p class="small muted">They get instructor access with no request needed. If they have not signed in yet, they get it the first time they sign in with Google using this address.</p>
+      ${(a.invites || []).length ? html`<h3 class="small">Added, not signed in yet</h3><ul class="req-list">${a.invites.map((i) => html`<li data-key="${i.email}">
+        <span>${i.email} <span class="small muted">added ${when(i.added_at)}</span></span>
+        <span><button class="link danger" data-action="admin-remove-invite" data-email="${i.email}">Remove</button></span></li>`)}</ul>` : ''}
       <ul class="req-list">${others.map((i) => html`<li data-key="${i.id}"><span><strong>${i.name || '–'}</strong> ${i.email}${i.is_admin ? ' (admin)' : ''}</span>
         <span>${i.is_admin ? '' : i.status === 'approved' ? html`<button class="link danger" data-action="set-instructor" data-id="${i.id}" data-status="none">Remove access</button>`
           : html`<button class="link" data-action="set-instructor" data-id="${i.id}" data-status="approved">Approve</button>`}</span></li>`)}</ul>
@@ -87,6 +95,16 @@ on('admin-delete-class', async (el) => {
   toast(`Deleted ${el.dataset.name}`); await enterAdmin();
 });
 
+on('admin-add-instructor', async (form, d) => {
+  const r = await rpc('admin_add_instructor', { p_email: d.email });
+  form.reset();
+  toast(r.status === 'approved' ? `${r.email} is now an instructor` : `${r.email} will be an instructor on first sign-in`);
+  await enterAdmin();
+});
+on('admin-remove-invite', async (el) => {
+  await rpc('admin_remove_invite', { p_email: el.dataset.email });
+  toast(`Removed ${el.dataset.email}`); await enterAdmin();
+});
 on('set-instructor', async (el) => {
   await rpc('admin_set_instructor', { p_user: el.dataset.id, p_status: el.dataset.status });
   toast('Updated'); await enterAdmin();
