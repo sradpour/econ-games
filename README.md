@@ -1,6 +1,6 @@
-# Econ Games
+# Games for Economics
 
-Free, self-hosted classroom economics games for introductory microeconomics, rebuilt after economics-games.com stopped offering free access.
+Free, self-hosted classroom games for teaching introductory microeconomics.
 
 **Market structures** (students run firms, alone or in teams)
 - Perfect competition: choose price and quantity; buyers go to the cheapest sellers first.

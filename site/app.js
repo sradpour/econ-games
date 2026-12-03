@@ -59,7 +59,7 @@ function header() {
   if (r.projector) return '';
   const teaching = ['teach', 'class', 'new', 'control', 'admin'].includes(r.name);
   return html`<header class="topbar">
-    <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true">${raw(markSvg)}</span><span>Econ Games</span></a>
+    <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true">${raw(markSvg)}</span><span>Games for Economics</span></a>
     ${!me ? html`<nav class="topnav"><a href="#/demo" class="${r.name === 'demo' ? 'on' : ''}">Try a demo</a></nav>` : ''}
     ${me ? html`<nav class="topnav">
       ${me.is_instructor ? html`<a href="#/" class="${!teaching && r.name !== 'demo' ? 'on' : ''}">Play</a><a href="#/teach" class="${teaching && r.name !== 'admin' ? 'on' : ''}">Teach</a>` : ''}
@@ -147,4 +147,4 @@ initAuth(async (user) => {
   } catch (e) { toast(e.message, 'error'); }
 }).catch((e) => { setState({ booting: false }); toast(e.message, 'error'); });
 
-document.title = CONFIG.SITE_NAME || 'Econ Games';
+document.title = CONFIG.SITE_NAME || 'Games for Economics';
