@@ -28,7 +28,7 @@ jobs:
           npm install --no-save --no-audit --no-fund esbuild@0.28.2 @supabase/supabase-js@2.119.0
           node tools/build.mjs
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
       - id: deployment
