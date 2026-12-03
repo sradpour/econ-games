@@ -24,7 +24,7 @@ before(async () => {
   execFileSync('psql', [...PSQL, '-c', 'drop database if exists econ_it', '-c', 'create database econ_it']);
   execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', 'tests/stubs.sql']);
   execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', 'supabase/migrations/0001_schema.sql']);
-  for (const m of ['0003_admin_management', '0004_tournament_progress', '0005_strategy_names', '0006_commons', '0007_round_info', '0008_costs', '0009_submit_no_deadlock', '0010_demo_translator', '0011_costs_self_paced', '0012_homework_due_dates', '0013_class_delete_and_grades', '0014_faster_class_play', '0015_security_hardening']) {
+  for (const m of ['0003_admin_management', '0004_tournament_progress', '0005_strategy_names', '0006_commons', '0007_round_info', '0008_costs', '0009_submit_no_deadlock', '0010_demo_translator', '0011_costs_self_paced', '0012_homework_due_dates', '0013_class_delete_and_grades', '0014_faster_class_play', '0015_security_hardening', '0016_instructor_invites']) {
     execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', `supabase/migrations/${m}.sql`]);
   }
   await sql(`insert into private.app_config(key, value) values ('engine_url', 'local-queue') on conflict (key) do update set value = excluded.value`);
@@ -49,6 +49,35 @@ test('teacher domains auto-approve; others wait for approval', async () => {
   await login('someone@gmail.com', 'Outsider');
   assert.equal((await as('someone@gmail.com')('request_instructor')).instructor_status, 'pending');
   await fails(as('someone@gmail.com')('create_class', { p_name: 'x', p_domains: [] }), /Instructor access required/);
+});
+
+test('admin can add an instructor by email, before or after they sign in', async () => {
+  const admin = as('siavash.radpour@stockton.edu');
+  // Not signed in yet: goes on the pre-approved list, and gets access on first Google sign-in.
+  assert.equal((await admin('admin_add_instructor', { p_email: '  NewTeacher@Gmail.com ' })).status, 'invited');
+  assert.deepEqual((await admin('admin_overview')).invites.map((i) => i.email), ['newteacher@gmail.com']);
+  await login('newteacher@gmail.com', 'New Teacher');
+  const me = await as('newteacher@gmail.com')('get_me');
+  assert.equal(me.is_instructor, true);
+  assert.equal(me.instructor_status, 'approved');
+  assert.deepEqual((await admin('admin_overview')).invites, []);
+  await as('newteacher@gmail.com')('create_class', { p_name: 'Invited class', p_domains: [] });
+  // Already has an account: approved right away.
+  await login('existing@gmail.com', 'Existing User');
+  assert.equal((await as('existing@gmail.com')('get_me')).is_instructor, false);
+  assert.equal((await admin('admin_add_instructor', { p_email: 'existing@gmail.com' })).status, 'approved');
+  assert.equal((await as('existing@gmail.com')('get_me')).is_instructor, true);
+  // A sign-in that is not Google does not use the pre-approval.
+  await admin('admin_add_instructor', { p_email: 'notgoogle@gmail.com' });
+  await sql(`insert into auth.users(email, raw_app_meta_data) values ('notgoogle@gmail.com', '{"provider": "email"}')`);
+  assert.equal(await sql(`select instructor_status from public.profiles where email = 'notgoogle@gmail.com'`), 'none');
+  assert.deepEqual((await admin('admin_overview')).invites.map((i) => i.email), ['notgoogle@gmail.com']);
+  await admin('admin_remove_invite', { p_email: 'NotGoogle@gmail.com' });
+  assert.deepEqual((await admin('admin_overview')).invites, []);
+  // Checks.
+  await fails(admin('admin_add_instructor', { p_email: 'not-an-email' }), /full email address/);
+  await fails(as('someone@gmail.com')('admin_add_instructor', { p_email: 'x@y.edu' }), /Admins only/);
+  await fails(as('someone@gmail.com')('admin_remove_invite', { p_email: 'x@y.edu' }), /Admins only/);
 });
 
 test('students sign in, add student ID, join with the class code; wrong domain is refused', async () => {
