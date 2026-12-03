@@ -27,7 +27,8 @@ function savedElsewhere(p, reload) {
   const g = store.game;
   if (!g?.session || g.demo) return;
   if (p.team_id && g.me?.team_id && p.team_id === g.me.team_id) { reload(300); return; }
-  if (Number.isFinite(p.players) && p.players !== g.session.player_count) { g.session.player_count = p.players; rerender(); }
+  // Notices sent at the same moment can carry slightly stale counts, so the head count only moves up here.
+  if (Number.isFinite(p.players) && p.players > (g.session.player_count || 0)) { g.session.player_count = p.players; rerender(); }
 }
 export function leavePlay() { stopWatch?.(); stopWatch = null; currentId = null; stopChatPolling(); }
 
