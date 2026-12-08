@@ -14,7 +14,8 @@ export function renderAdmin() {
   const a = store.admin;
   if (!a) return html`<main class="page"><p class="muted">Loading…</p></main>`;
   const pending = a.instructors.filter((i) => i.status === 'pending');
-  const others = a.instructors.filter((i) => i.status !== 'pending');
+  const others = a.instructors.filter((i) => i.is_admin || i.status === 'approved');
+  const declined = a.instructors.filter((i) => !i.is_admin && i.status === 'rejected');
   return html`<main class="page teach">
     <h1>Admin</h1>
     <p class="muted">${a.counts.users} users · ${a.counts.classes} classes · ${a.counts.sessions} games</p>
@@ -35,7 +36,11 @@ export function renderAdmin() {
         <span><button class="link danger" data-action="admin-remove-invite" data-email="${i.email}">Remove</button></span></li>`)}</ul>` : ''}
       <ul class="req-list">${others.map((i) => html`<li data-key="${i.id}"><span><strong>${i.name || '–'}</strong> ${i.email}${i.is_admin ? ' (admin)' : ''}</span>
         <span>${i.is_admin ? '' : i.status === 'approved' ? html`<button class="link danger" data-action="set-instructor" data-id="${i.id}" data-status="none">Remove access</button>`
-          : html`<button class="link" data-action="set-instructor" data-id="${i.id}" data-status="approved">Approve</button>`}</span></li>`)}</ul>
+          : ''}</span></li>`)}</ul>
+      ${declined.length ? html`<details class="small"><summary>Declined requests (${declined.length})</summary>
+        <p class="muted">These people asked for instructor access and you declined. They use the site as students. If one asks again, the request shows up above.</p>
+        <ul class="req-list">${declined.map((i) => html`<li data-key="${i.id}"><span><strong>${i.name || '–'}</strong> ${i.email}</span>
+          <span><button class="link" data-action="set-instructor" data-id="${i.id}" data-status="approved">Approve after all</button></span></li>`)}</ul></details>` : ''}
     </section>
     ${usersSection()}
     ${classesSection()}
