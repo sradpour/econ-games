@@ -845,3 +845,14 @@ tr.miss td { background: color-mix(in srgb, var(--neg) 7%, transparent); }
 .danger-zone { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .danger-card { --band: #E5243B; }
 .danger-card form { max-width: 420px; }
+
+/* Admin: user list with filters, sorting and batch actions */
+.user-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.user-tools input[type=search] { flex: 1 1 260px; min-width: 0; }
+.user-tools select { width: auto; max-width: 100%; }
+.users-table th button.sort { all: unset; cursor: pointer; font-weight: 700; white-space: nowrap; }
+.users-table th button.sort:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.users-table .pick { width: 1%; text-align: center; }
+.users-table tr.picked td { background: var(--hi-soft); }
+.batchbar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  margin: 8px 0; padding: 8px 12px; border: 2.5px solid var(--ink); border-radius: 12px; background: var(--hi-soft); }

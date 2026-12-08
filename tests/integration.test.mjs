@@ -24,7 +24,7 @@ before(async () => {
   execFileSync('psql', [...PSQL, '-c', 'drop database if exists econ_it', '-c', 'create database econ_it']);
   execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', 'tests/stubs.sql']);
   execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', 'supabase/migrations/0001_schema.sql']);
-  for (const m of ['0003_admin_management', '0004_tournament_progress', '0005_strategy_names', '0006_commons', '0007_round_info', '0008_costs', '0009_submit_no_deadlock', '0010_demo_translator', '0011_costs_self_paced', '0012_homework_due_dates', '0013_class_delete_and_grades', '0014_faster_class_play', '0015_security_hardening', '0016_instructor_invites']) {
+  for (const m of ['0003_admin_management', '0004_tournament_progress', '0005_strategy_names', '0006_commons', '0007_round_info', '0008_costs', '0009_submit_no_deadlock', '0010_demo_translator', '0011_costs_self_paced', '0012_homework_due_dates', '0013_class_delete_and_grades', '0014_faster_class_play', '0015_security_hardening', '0016_instructor_invites', '0017_admin_batch_users']) {
     execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', `supabase/migrations/${m}.sql`]);
   }
   await sql(`insert into private.app_config(key, value) values ('engine_url', 'local-queue') on conflict (key) do update set value = excluded.value`);
@@ -694,6 +694,31 @@ test('engine functions are not callable by students', async () => {
   }
   const st = await sql(`select has_function_privilege('authenticated', 'public.get_state(uuid)', 'execute')`);
   assert.equal(st, 't');
+});
+
+test('admin batch: classes listed per person; change access or delete many at once, never admins or yourself', async () => {
+  const A = as('siavash.radpour@stockton.edu');
+  const batch = ['zz-b1@go.stockton.edu', 'zz-b2@go.stockton.edu', 'zz-b3@go.stockton.edu'];
+  for (const e of batch) { await login(e, e.slice(0, 5)); await as(e)('join_class', { p_code: code }); }
+  const list = await A('admin_list_users', { p_search: null });
+  const b1 = list.find((u) => u.email === batch[0]);
+  assert.deepEqual(b1.class_list.map((c) => c.name), ['ECON 1200']);
+  assert.deepEqual(b1.teaches, []);
+  const me = list.find((u) => u.email === 'siavash.radpour@stockton.edu');
+  assert.ok(me.teaches.some((c) => c.name === 'ECON 1200'));
+  assert.ok(!me.class_list.some((c) => c.name === 'ECON 1200'), 'the class you teach is not listed as one you are in');
+  const ids = batch.map((e) => list.find((u) => u.email === e).id);
+  const meId = users['siavash.radpour@stockton.edu'];
+  await fails(as(students[0])('admin_set_instructors', { p_users: ids, p_status: 'approved' }), /Admins only/);
+  await fails(as(students[0])('admin_delete_users', { p_users: ids }), /Admins only/);
+  assert.equal(await A('admin_set_instructors', { p_users: [...ids, meId], p_status: 'approved' }), 3, 'yourself (an admin) skipped');
+  assert.equal(await A('admin_set_instructors', { p_users: ids, p_status: 'approved' }), 0, 'already instructors');
+  assert.equal(await A('admin_set_instructors', { p_users: ids.slice(0, 2), p_status: 'none' }), 2);
+  await fails(A('admin_set_instructors', { p_users: ids, p_status: 'admin' }), /Bad status/);
+  assert.equal(await A('admin_delete_users', { p_users: [...ids, meId] }), 3, 'yourself skipped');
+  assert.equal(await sql(`select count(*) from auth.users where email like 'zz-b_@go.stockton.edu'`), '0');
+  assert.equal(await sql(`select is_admin from public.profiles where id = '${meId}'`), 't');
+  assert.equal(await A('admin_delete_users', { p_users: [] }), 0);
 });
 
 test('admin can list and delete users and classes; others cannot', async () => {

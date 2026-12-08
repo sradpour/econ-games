@@ -4,7 +4,7 @@ import { rpc } from '../lib/api.js';
 export async function enterAdmin() {
   if (!store.me?.is_admin) return;
   const [admin, users, classes] = await Promise.all([
-    rpc('admin_overview'), rpc('admin_list_users', { p_search: store.ui.adminSearch || null }), rpc('admin_list_classes'),
+    rpc('admin_overview'), rpc('admin_list_users', { p_search: null }), rpc('admin_list_classes'),
   ]);
   setState({ admin, adminUsers: users, adminClasses: classes });
 }
@@ -63,19 +63,134 @@ export function renderAdmin() {
 const roleOf = (u) => (u.is_admin ? 'Admin' : u.instructor_status === 'approved' ? 'Instructor' : u.instructor_status === 'pending' ? 'Instructor (pending)' : 'Student');
 const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'never');
 
-function usersSection() {
-  const users = store.adminUsers || [];
-  return html`<section class="card"><h2>All users</h2>
-    <form class="inline" data-action="admin-search">
-      <input name="q" placeholder="Search name, email or student ID" value="${store.ui.adminSearch || ''}" aria-label="Search users">
-      <button type="submit">Search</button>${store.ui.adminSearch ? html`<button type="button" class="link" data-action="admin-search-clear">Show all</button>` : ''}
-    </form>
-    <p class="small muted">${plural(users.length, 'user')}${users.length >= 300 ? ' (first 300; search to narrow down)' : ''}. Deleting an account removes the person and their game history; classes they teach are deleted too.</p>
-    <div class="scroll"><table class="mini"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Student ID</th><th>Classes</th><th>Last sign-in</th><th></th></tr></thead><tbody>
-      ${users.map((u) => html`<tr data-key="${u.id}"><td>${u.name || '–'}</td><td>${u.email}</td><td>${roleOf(u)}</td><td>${u.student_id || '–'}</td><td>${u.classes}</td><td>${when(u.last_sign_in_at)}</td>
-        <td>${u.is_admin || u.id === store.me.id ? '' : html`<button class="link danger" data-action="admin-delete-user" data-id="${u.id}" data-name="${u.name || u.email}">Delete</button>`}</td></tr>`)}
-    </tbody></table></div></section>`;
+// ---------------------------------------------------------------------------
+// All users: search, filter by role and class, sort by any column, select for batch actions.
+
+const ROLE_FILTERS = [['all', 'Everyone'], ['student', 'Students'], ['instructor', 'Instructors'], ['pending', 'Instructor requests'], ['admin', 'Admins']];
+const roleKey = (u) => (u.is_admin ? 'admin' : u.instructor_status === 'approved' ? 'instructor' : u.instructor_status === 'pending' ? 'pending' : 'student');
+const ROLE_ORDER = { admin: 0, instructor: 1, pending: 2, student: 3 };
+const COLUMNS = [
+  ['name', 'Name'], ['email', 'Email'], ['role', 'Role'], ['student_id', 'Student ID'],
+  ['classes', 'Classes'], ['games', 'Games'], ['last_sign_in_at', 'Last sign-in'], ['created_at', 'Joined'],
+];
+const canSelect = (u) => !u.is_admin && u.id !== store.me.id;
+const view = () => ({ q: '', role: 'all', cls: 'all', sort: 'created_at', dir: -1, sel: {}, ...(store.ui.au || {}) });
+const classNames = (u) => [...(u.class_list || []), ...(u.teaches || [])].map((c) => c.name);
+
+function shownUsers(all, v) {
+  const q = v.q.trim().toLowerCase();
+  const rows = all.filter((u) => {
+    if (v.role !== 'all' && roleKey(u) !== v.role) return false;
+    if (v.cls === 'none' && (u.class_list || []).length + (u.teaches || []).length > 0) return false;
+    if (v.cls !== 'all' && v.cls !== 'none' && ![...(u.class_list || []), ...(u.teaches || [])].some((c) => c.id === v.cls)) return false;
+    if (!q) return true;
+    return [u.name, u.email, u.student_id, ...classNames(u)].some((x) => String(x || '').toLowerCase().includes(q));
+  });
+  const key = (u) => (v.sort === 'role' ? ROLE_ORDER[roleKey(u)]
+    : ['classes', 'games'].includes(v.sort) ? Number(u[v.sort]) || 0
+    : ['last_sign_in_at', 'created_at'].includes(v.sort) ? (u[v.sort] ? Date.parse(u[v.sort]) : 0)
+    : String(u[v.sort] || '').toLowerCase());
+  return rows.sort((a, b) => {
+    const x = key(a), y = key(b);
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+    return c * v.dir || String(a.email).localeCompare(String(b.email));
+  });
 }
+
+function usersSection() {
+  const all = store.adminUsers || [];
+  const v = view();
+  const shown = shownUsers(all, v);
+  const pickable = shown.filter(canSelect);
+  const picked = pickable.filter((u) => v.sel[u.id]);
+  const allPicked = pickable.length > 0 && picked.length === pickable.length;
+  const teaching = picked.filter((u) => (u.teaches || []).length).length;
+  const classes = store.adminClasses || [];
+  const arrow = (k) => (v.sort === k ? (v.dir > 0 ? ' ▲' : ' ▼') : '');
+  return html`<section class="card users-card"><h2>All users (${all.length})</h2>
+    <div class="user-tools">
+      <input type="search" placeholder="Search name, email, student ID or class" value="${v.q}" data-input="au-q" aria-label="Search users">
+      <select data-change="au-role" aria-label="Filter by role">${ROLE_FILTERS.map(([k, l]) => html`<option value="${k}" ${v.role === k ? 'selected' : ''}>${l}</option>`)}</select>
+      <select data-change="au-cls" aria-label="Filter by class">
+        <option value="all" ${v.cls === 'all' ? 'selected' : ''}>All classes</option>
+        ${classes.map((c) => html`<option value="${c.id}" ${v.cls === c.id ? 'selected' : ''}>${c.name}</option>`)}
+        <option value="none" ${v.cls === 'none' ? 'selected' : ''}>In no class</option>
+      </select>
+      <button type="button" class="link" data-action="au-csv">Download this list</button>
+    </div>
+    <p class="small muted">Showing ${plural(shown.length, 'person', 'people')}${shown.length !== all.length ? ` of ${all.length}` : ''}. Click a column to sort. Tick people to change them together; admins and your own account can't be ticked.</p>
+    ${picked.length ? html`<div class="batchbar" role="region" aria-label="Selected people">
+      <strong>${plural(picked.length, 'person', 'people')} selected</strong>
+      <button data-action="au-batch" data-op="approved">Make instructors</button>
+      <button data-action="au-batch" data-op="none">Remove instructor access</button>
+      <button class="danger" data-action="au-batch" data-op="delete">Delete accounts</button>
+      <button class="link" data-action="au-clear">Clear selection</button>
+      ${teaching ? html`<span class="small">${plural(teaching, 'selected person teaches', 'selected people teach')} classes: deleting them deletes those classes too.</span>` : ''}
+    </div>` : ''}
+    <div class="scroll"><table class="mini users-table"><thead><tr>
+      <th class="pick"><input type="checkbox" data-change="au-all" ${allPicked ? 'checked' : ''} ${pickable.length ? '' : 'disabled'} aria-label="Select everyone shown"></th>
+      ${COLUMNS.map(([k, l]) => html`<th aria-sort="${v.sort === k ? (v.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" class="sort" data-action="au-sort" data-key="${k}">${l}${arrow(k)}</button></th>`)}
+      <th></th></tr></thead><tbody>
+      ${shown.map((u) => html`<tr data-key="${u.id}" class="${v.sel[u.id] && canSelect(u) ? 'picked' : ''}">
+        <td class="pick">${canSelect(u) ? html`<input type="checkbox" data-change="au-pick" data-id="${u.id}" ${v.sel[u.id] ? 'checked' : ''} aria-label="Select ${u.name || u.email}">` : ''}</td>
+        <td>${u.name || '–'}</td><td>${u.email}</td><td>${roleOf(u)}</td><td>${u.student_id || '–'}</td>
+        <td title="${classNames(u).join(', ')}">${classSummary(u)}</td><td>${u.games}</td><td>${when(u.last_sign_in_at)}</td><td>${when(u.created_at)}</td>
+        <td>${canSelect(u) ? html`<button class="link danger" data-action="admin-delete-user" data-id="${u.id}" data-name="${u.name || u.email}">Delete</button>` : ''}</td></tr>`)}
+    </tbody></table></div>
+    <p class="small muted">Deleting an account removes the person and their game history; classes they teach are deleted too.</p></section>`;
+}
+
+function classSummary(u) {
+  const names = classNames(u);
+  if (!names.length) return '–';
+  const t = (u.teaches || []).length;
+  const first = names.slice(0, 2).join(', ');
+  return `${first}${names.length > 2 ? ` +${names.length - 2}` : ''}${t ? ` (teaches ${t})` : ''}`;
+}
+
+on('au-q', (el) => setUi('au', { q: el.value }));
+on('au-role', (el) => setUi('au', { role: el.value }));
+on('au-cls', (el) => setUi('au', { cls: el.value }));
+on('au-sort', (el) => {
+  const v = view();
+  const k = el.dataset.key;
+  setUi('au', { sort: k, dir: v.sort === k ? -v.dir : (['games', 'classes', 'last_sign_in_at', 'created_at'].includes(k) ? -1 : 1) });
+});
+on('au-pick', (el) => setUi('au', (v) => ({ ...view(), ...v, sel: { ...(v?.sel || {}), [el.dataset.id]: el.checked } })));
+on('au-all', (el) => {
+  const v = view();
+  const sel = { ...v.sel };
+  for (const u of shownUsers(store.adminUsers || [], v).filter(canSelect)) sel[u.id] = el.checked;
+  setUi('au', { sel });
+});
+on('au-clear', () => setUi('au', { sel: {} }));
+on('au-csv', async () => {
+  const { downloadCsv } = await import('../lib/csv.js');
+  const rows = shownUsers(store.adminUsers || [], view()).map((u) => ({
+    name: u.name || '', email: u.email, role: roleOf(u), student_id: u.student_id || '',
+    classes: classNames(u).join('; '), games: u.games, last_sign_in: u.last_sign_in_at || '', joined: u.created_at || '',
+  }));
+  downloadCsv('users.csv', rows, ['name', 'email', 'role', 'student_id', 'classes', 'games', 'last_sign_in', 'joined']);
+});
+on('au-batch', async (el) => {
+  const v = view();
+  const picked = shownUsers(store.adminUsers || [], v).filter((u) => canSelect(u) && v.sel[u.id]);
+  if (!picked.length) return;
+  const ids = picked.map((u) => u.id);
+  const who = plural(picked.length, 'person', 'people');
+  const op = el.dataset.op;
+  if (op === 'delete') {
+    if (!confirmed(el, `Delete ${who} and their game history? This cannot be undone.`)) return;
+    const n = await rpc('admin_delete_users', { p_users: ids });
+    toast(`Deleted ${plural(n, 'account')}`);
+  } else {
+    if (!confirmed(el, op === 'approved' ? `Make ${who} instructors?` : `Remove instructor access from ${who}?`)) return;
+    const n = await rpc('admin_set_instructors', { p_users: ids, p_status: op });
+    toast(n ? `Updated ${plural(n, 'person', 'people')}` : 'Nothing to change: they already had that access.');
+  }
+  setUi('au', { sel: {} });
+  await enterAdmin();
+});
 
 function classesSection() {
   const classes = store.adminClasses || [];
@@ -87,8 +202,6 @@ function classesSection() {
     <p class="small muted">Deleting a class removes its games, results and student enrollments. Student accounts stay.</p></section>`;
 }
 
-on('admin-search', async (_f, d) => { store.ui.adminSearch = (d.q || '').trim(); await enterAdmin(); });
-on('admin-search-clear', async () => { store.ui.adminSearch = ''; await enterAdmin(); });
 on('admin-delete-user', async (el) => {
   if (!confirmed(el, `Delete ${el.dataset.name}'s account and game history? This cannot be undone.`)) return;
   await rpc('admin_delete_user', { p_user: el.dataset.id });
