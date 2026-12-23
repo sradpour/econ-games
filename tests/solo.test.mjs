@@ -1,0 +1,217 @@
+// Assignment mode: sequences, scoring and computer players (pure logic, no database).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { makeRng, DEFAULTS, normalizeConfig, startGame, resolveStage, benchmarks, isSelfPaced, isSolo, attemptLimit, SELF_PACED_GAMES, SOLO_GAMES } from '../site/lib/engine.js';
+import { attemptSeed, soloConfig, soloPlan, soloProblem, startSolo, playSolo, soloScore, decisionProblem, bestMonopoly, sitOutProfit, explainBest } from '../site/lib/solo.js';
+import { BOT_COUNT, botProfile, botDecide } from '../site/lib/bots.js';
+
+/** Plays a whole attempt; choose(info, best, roundNo) → decision */
+function playAll(type, cfg, seed, choose, opts = {}) {
+  let { state, round_no, info } = startSolo(type, cfg, seed, opts);
+  const plan = soloPlan(type, cfg, seed);
+  const log = [];
+  while (round_no !== null) {
+    const best = (round_no === 0 ? plan.practice : plan.rounds[round_no - 1]).best;
+    const r = playSolo(type, cfg, seed, state, round_no, choose(info, best, round_no));
+    log.push({ ...r, round_no, info });
+    state = r.state; round_no = r.round_no; info = r.info;
+  }
+  return { state, log, score: soloScore(type, cfg, state) };
+}
+const useBest = (_i, best) => (best.participate ? { price: best.price, quantity: best.quantity } : { participate: false });
+const sitOut = () => ({ participate: false });
+const seeds = Array.from({ length: 40 }, (_, i) => attemptSeed(12345 + i, 1 + (i % 3)));
+
+test('shared files are identical on the website and the server', () => {
+  for (const f of ['engine.js', 'bots.js', 'solo.js']) {
+    assert.equal(readFileSync(new URL(`../site/lib/${f}`, import.meta.url), 'utf8'), readFileSync(new URL(`../supabase/functions/_shared/${f}`, import.meta.url), 'utf8'), f);
+  }
+});
+
+test('one definition of self-paced games; live stays the default everywhere', () => {
+  for (const t of SELF_PACED_GAMES) {
+    assert.equal(normalizeConfig(t, {}).pace, 'live', t);
+    assert.equal(isSelfPaced(t, normalizeConfig(t, {})), false);
+    assert.equal(isSelfPaced(t, normalizeConfig(t, { pace: 'self' })), true);
+    assert.equal(normalizeConfig(t, { pace: 'self', team_mode: 'teams' }).team_mode, 'individual');
+  }
+  assert.equal(isSelfPaced('oligopoly', { pace: 'self' }), false);
+  assert.equal(isSolo('costs', { pace: 'self' }), false);
+  assert.ok(SOLO_GAMES.every((t) => SELF_PACED_GAMES.includes(t)));
+  assert.equal(attemptLimit({ attempts: 'one' }), 1);
+  assert.equal(attemptLimit({ attempts: 'set', attempts_n: 4 }), 4);
+  assert.equal(attemptLimit({ attempts: 'unlimited' }), null);
+  const c = normalizeConfig('competitive', { pace: 'self', market_rule: 'cheapest' });
+  assert.equal(c.market_rule, 'fixed');
+  assert.equal(c.practice, true, 'practice round on by default');
+  assert.equal(normalizeConfig('monopoly', {}).demand_noise, 0);
+  assert.equal(normalizeConfig('competitive', { market_rule: 'cheapest' }).market_rule, 'cheapest', 'live play keeps the other rule');
+});
+
+test('monopoly: best play scores 100, sitting out every round scores 0', () => {
+  for (const seed of seeds) {
+    const cfg = { rounds: 8 };
+    const best = playAll('monopoly', cfg, seed, useBest);
+    assert.equal(best.score.score, 100);
+    assert.ok(best.log.every((x) => x.review.points === 100 && x.result.unsold === 0 && Math.abs(x.result.profit - x.review.best.profit) < 0.005));
+    assert.equal(playAll('monopoly', cfg, seed, sitOut).score.score, 0);
+  }
+});
+
+test('monopoly: no whole-number choice beats the "best" one (checked against the live engine)', () => {
+  const c = soloConfig('monopoly', {});
+  for (const info of [{ demand_a: 100, demand_b: 5 }, { demand_a: 75, demand_b: 6 }, { demand_a: 125, demand_b: 4 }, { demand_a: 95, demand_b: 4.5 }]) {
+    const best = bestMonopoly(c, info);
+    for (let q = 0; q <= 60; q++) {
+      for (let cents = 200; cents <= 3000; cents += 5) {
+        const r = resolveStage({ gameType: 'monopoly', config: { ...c, pace: 'live', ...info, rounds: 99 }, state: { n_start: 1, cum: {}, rounds_played: {}, last: {} },
+          round_no: 1, stage: 'decide', teams: [{ id: 'a', name: 'A' }], decisions: { a: { price: cents / 100, quantity: q } } });
+        assert.ok(r.results[0].earnings <= best.profit + 0.005, `${q} at ${cents / 100} earns ${r.results[0].earnings} > ${best.profit}`);
+      }
+    }
+  }
+});
+
+test('monopoly: demand changes within the limits; classmates share a sequence; attempts differ; sensible beats careless', () => {
+  const cfg = { rounds: 10, demand_a_change: 20, demand_b_change: 10 };
+  const curves = (s) => soloPlan('monopoly', cfg, s).rounds.map((r) => `${r.info.demand_a}/${r.info.demand_b}`);
+  const s1 = attemptSeed(99, 1), s2 = attemptSeed(99, 2);
+  assert.deepEqual(curves(s1), curves(attemptSeed(99, 1)));
+  assert.notDeepEqual(curves(s1), curves(s2));
+  for (const s of seeds) {
+    const rounds = soloPlan('monopoly', cfg, s).rounds.map((r) => r.info);
+    assert.ok(rounds.every((r) => r.demand_a >= 80 && r.demand_a <= 120 && r.demand_b >= 4.5 && r.demand_b <= 5.5));
+    assert.ok(rounds.every((r, i) => !i || r.demand_a !== rounds[i - 1].demand_a || r.demand_b !== rounds[i - 1].demand_b), 'never the same curve twice in a row');
+  }
+  for (const s of seeds.slice(0, 10)) {
+    const rng = makeRng(s);
+    const sensible = playAll('monopoly', {}, s, (i) => { const q = Math.round(i.demand_a * 0.36); return { price: Math.floor(((i.demand_a - q) / i.demand_b) * 100) / 100, quantity: q }; }).score.score;
+    const careless = playAll('monopoly', {}, s, () => ({ price: 1 + Math.round(rng() * 19), quantity: Math.round(rng() * 100) })).score.score;
+    assert.ok(sensible > 90, `sensible ${sensible}`);
+    assert.ok(careless < 40, `careless ${careless}`);
+  }
+});
+
+test('settings that cannot be graded are refused', () => {
+  assert.equal(soloProblem('monopoly', {}), null);
+  assert.equal(soloProblem('competitive', {}), null);
+  assert.match(soloProblem('monopoly', { fixed_cost: 2000 }), /lose money/);
+  assert.throws(() => startSolo('monopoly', { fixed_cost: 2000 }, 1), /cannot be graded/);
+  assert.match(soloProblem('competitive', { market_price: 1 }), /never pays to produce/);
+  // The New game page's quick setups all work for the competitive assignment
+  for (const p of [{ fixed_cost: 300, avoidable_share: 0.8 }, { fixed_cost: 250, avoidable_share: 0.1 }, { productivity_half: 6 }]) assert.equal(soloProblem('competitive', p), null, JSON.stringify(p));
+});
+
+test('perfect competition: every sequence has a shutdown round and a produce-at-a-loss round, never first', () => {
+  for (const seed of seeds) {
+    const plan = soloPlan('competitive', { rounds: 8 }, seed);
+    assert.equal(plan.rounds.filter((r) => !r.best.participate).length, 2);
+    assert.ok(plan.rounds[0].best.participate);
+    assert.ok(plan.rounds.some((r) => r.best.participate && r.best.profit < 0), 'a round where producing at a loss is best');
+  }
+  assert.equal(soloPlan('competitive', { rounds: 3 }, 5).rounds.filter((r) => !r.best.participate).length, 1);
+});
+
+test('perfect competition: P = MC scores about 100; sitting out is 100 in the low-price round and 0 otherwise', () => {
+  for (const seed of seeds) {
+    const c = soloConfig('competitive', { rounds: 8 });
+    const pmc = playAll('competitive', { rounds: 8 }, seed, (i, best) => (best.participate ? { price: i.market_price, quantity: Math.round((i.market_price - c.mc_intercept) / c.mc_slope) } : { participate: false }));
+    assert.ok(pmc.score.score >= 99.9, String(pmc.score.score));
+    const out = playAll('competitive', { rounds: 8 }, seed, sitOut);
+    for (const x of out.log) assert.equal(x.review.points, x.review.best.participate ? 0 : 100);
+    assert.equal(out.score.score, 25); // 2 of 8 rounds
+  }
+});
+
+test('perfect competition: producing in a shutdown round loses points by the extra loss over the avoidable fixed cost', () => {
+  const seed = seeds[0];
+  const { log } = playAll('competitive', { rounds: 8 }, seed, (i) => ({ price: i.market_price, quantity: 20 }));
+  const c = soloConfig('competitive', {});
+  const low = log.filter((x) => !x.review.best.participate);
+  assert.ok(low.length);
+  for (const x of low) {
+    const want = Math.max(0, 100 - (100 * (sitOutProfit(c) - x.result.profit)) / 50);
+    assert.ok(Math.abs(x.review.points - want) < 0.06);
+  }
+});
+
+test('an unfinished attempt: rounds not played earn 0; completion grading counts rounds', () => {
+  for (const type of SOLO_GAMES) {
+    const seed = seeds[1];
+    let { state, round_no, info } = startSolo(type, { rounds: 4 }, seed);
+    const plan = soloPlan(type, { rounds: 4 }, seed);
+    let r;
+    for (let k = 0; k < 2; k++) { r = playSolo(type, { rounds: 4 }, seed, state, round_no, useBest(info, plan.rounds[round_no - 1].best)); ({ state, round_no, info } = r); }
+    assert.equal(r.finished, false);
+    assert.ok(r.score.score > 5 && r.score.score < 95, `${type} ${r.score.score}`);
+    if (type === 'competitive') assert.equal(r.score.score, 50);
+    assert.equal(soloScore(type, { rounds: 4, grade_by: 'completion' }, state).score, 50);
+  }
+});
+
+test('the practice round is not scored and carries nothing over', () => {
+  const { log, score } = playAll('monopoly', { rounds: 3 }, seeds[2], (i, b, n) => (n === 0 ? { price: 0.5, quantity: 200 } : useBest(i, b)), { practice: true });
+  assert.equal(log.length, 4);
+  assert.equal(log[0].info.practice, true);
+  assert.equal(log[0].result.cumulative, undefined);
+  assert.equal(log[1].result.cumulative, log[1].result.profit);
+  assert.equal(score.score, 100);
+  assert.equal(score.played, 3);
+});
+
+test('the same seed and decisions give the same attempt again; bad decisions are refused with the field to fix', () => {
+  const play = () => playAll('monopoly', { rounds: 5, demand_noise: 0.2 }, 4242, () => ({ price: 9, quantity: 50 }));
+  assert.deepEqual(play().log, play().log);
+  assert.equal(decisionProblem('monopoly', {}, { price: 5, quantity: 3 }), null);
+  assert.equal(decisionProblem('monopoly', {}, { participate: false }), null);
+  assert.equal(decisionProblem('monopoly', {}, { price: '', quantity: 3 }).field, 'price');
+  assert.equal(decisionProblem('monopoly', {}, { price: 1e9, quantity: 3 }).field, 'price');
+  assert.equal(decisionProblem('monopoly', {}, { price: 5, quantity: 2.5 }).field, 'quantity');
+  assert.equal(decisionProblem('monopoly', {}, { price: 5, quantity: -1 }).field, 'quantity');
+  assert.equal(decisionProblem('monopoly', {}, { price: 5, quantity: null }).field, 'quantity');
+  assert.ok(decisionProblem('monopoly', {}, null));
+  // What opens a round never carries the answer or later rounds
+  const { info } = startSolo('monopoly', {}, 7, { practice: true });
+  assert.deepEqual(Object.keys(info).sort(), ['demand_a', 'demand_b', 'practice', 'round_no']);
+});
+
+test('hints never contain the answer; explanations do', () => {
+  for (const type of SOLO_GAMES) {
+    const { log } = playAll(type, { rounds: 8 }, seeds[3], (i) => ({ price: (i.market_price ?? 14) + 0, quantity: 12 }));
+    for (const x of log) {
+      assert.ok(!/\d/.test(x.hint.replace(`the ${x.result.sold} `, '')), x.hint);
+      const why = explainBest(type, {}, x.info, x.review.best);
+      assert.ok(why.length > 40 && (() => { const m = /adds only \$([\d.]+) .* but \$([\d.]+)/.exec(why); return !m || Number(m[1]) <= Number(m[2]) + 0.01; })() && !/NaN|undefined|null/.test(why), why);
+    }
+  }
+});
+
+test('computer players: every game type can be played out from a seed, the same way each time', () => {
+  for (const type of Object.keys(BOT_COUNT)) {
+    const run = () => {
+      const rng = makeRng(31);
+      const cfg = normalizeConfig(type, { rounds: 3, matches: 1, min_rounds: 3, max_rounds: 4, rounds_no_punish: 2, rounds_punish: 2, min_seasons: 3, max_seasons: 4, team_mode: 'individual' });
+      const teams = Array.from({ length: Math.max(1, BOT_COUNT[type]) }, (_, i) => ({ id: `b${i}`, name: `B${i}` }));
+      const g = startGame(type, cfg, teams, rng);
+      const bots = Object.fromEntries(teams.map((t, i) => [t.id, botProfile(type, i, rng)]));
+      const bench = benchmarks(type, cfg, teams.length);
+      let { state, open } = g; const results = []; const pub = [];
+      for (let k = 0; k < 60; k++) {
+        const decisions = {};
+        for (const id of open.required) decisions[id] = botDecide({ type, config: cfg, bench, bot: bots[id], stage: open.stage, round_no: open.round_no,
+          info: open.assignments.find((a) => a.team_id === id)?.info || {}, last: results.filter((r) => r.team_id === id).at(-1)?.payload, lastPublic: pub.at(-1)?.payload }, rng);
+        const r = resolveStage({ gameType: type, config: cfg, state, round_no: open.round_no, stage: open.stage, teams, decisions }, rng);
+        results.push(...r.results); pub.push(...r.round_public); state = r.state;
+        if (r.finished) return results;
+        open = r.open;
+      }
+      throw new Error(`${type} did not finish`);
+    };
+    if (type === 'pd_tournament') continue;
+    const a = run();
+    assert.ok(a.length, type);
+    assert.deepEqual(a, run(), `${type} replays`);
+  }
+  assert.ok(DEFAULTS.monopoly);
+});

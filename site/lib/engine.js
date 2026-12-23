@@ -26,6 +26,30 @@ export const GAME_LABELS = {
   costs: 'Costs and the supply curve',
 };
 
+// ---------------------------------------------------------------------------
+// Assignment (self-paced) mode: the one place that says which games support it.
+// The database has the same lists in private.self_paced_games() and private.solo_games(); a test keeps them equal.
+//   SELF_PACED_GAMES – can be created as an assignment: opens by itself, individual, optional due date.
+//   SOLO_GAMES       – played round by round in a saved game per student (solo.js). The others keep their own flow:
+//                      costs has its worksheet, the tournament has its strategy lab.
+export const SELF_PACED_GAMES = ['costs', 'monopoly', 'competitive', 'pd_tournament'];
+export const SOLO_GAMES = ['monopoly', 'competitive'];
+export const isSelfPaced = (gameType, config) => SELF_PACED_GAMES.includes(gameType) && config?.pace === 'self';
+export const isSolo = (gameType, config) => SOLO_GAMES.includes(gameType) && config?.pace === 'self';
+/** How many attempts a student gets: a number, or null for unlimited. */
+export function attemptLimit(config) {
+  if (config?.attempts === 'one') return 1;
+  if (config?.attempts === 'set') return Math.max(1, Math.round(Number(config.attempts_n) || 1));
+  return null;
+}
+const ASSIGNMENT = {
+  pace: 'live',              // 'live': in class | 'self': an assignment, played alone at any time before the due date
+  attempts: 'set',           // assignments only: 'one' | 'set' (attempts_n of them) | 'unlimited'; the best score counts
+  attempts_n: 3,
+  practice: true,            // assignments only: an unscored practice round comes first
+  grade_by: 'performance',   // assignments only: 'performance' | 'completion' (share of the scored rounds played)
+};
+
 const MARKET_COMMON = {
   rounds: 10,
   round_seconds: 180,
@@ -55,7 +79,7 @@ const MARKET_COMMON = {
 
 export const DEFAULTS = {
   competitive: {
-    ...MARKET_COMMON,
+    ...MARKET_COMMON, ...ASSIGNMENT,
     demand_a: 100, demand_b: 5,      // demand per firm: q = a - b*P (market demand scales with number of firms)
     market_rule: 'fixed',            // 'fixed': a given market price; firms are price takers | 'cheapest': buyers go to the cheapest sellers first
     market_price: 0,                 // 'fixed' rule: the market price; 0 = the competitive equilibrium for these costs
@@ -83,8 +107,10 @@ export const DEFAULTS = {
     max_price: 40,
   },
   monopoly: {
-    ...MARKET_COMMON,
+    ...MARKET_COMMON, ...ASSIGNMENT,
     demand_a: 100, demand_b: 5, demand_noise: 0,
+    demand_a_change: 25,       // assignments only: each round's intercept is within ± this % of demand_a
+    demand_b_change: 20,       // assignments only: each round's slope is within ± this % of demand_b
     max_price: 20, max_quantity: 200,
   },
   pd_live: {
@@ -100,6 +126,9 @@ export const DEFAULTS = {
     payoff_T: 5, payoff_R: 3, payoff_P: 1, payoff_S: 0,
     include_house: false,
     writing_seconds: 0,
+    pace: 'live',                          // 'live' | 'self': strategy writing opens as soon as the game is created
+    grade_by: 'points',                    // 'points' (tournament total) | 'completion' (100 for an entered strategy that runs)
+    rank_bonus: 0,                         // with 'completion': extra points for first place, shrinking to 0 for last
     leaderboard: 'end', auto_advance: false,
   },
   public_goods: {
@@ -144,7 +173,8 @@ export const DEFAULTS = {
     team_mode: 'teams', team_size: 4,
     round_seconds: 0,                      // 0 = no timer; the instructor ends the round
     pace: 'live',                          // 'live': one round in class, the instructor ends it | 'self': open any time, individual, submit to be scored
-    attempts: 'unlimited',                 // self-paced only: 'one' (assignment) | 'unlimited' (practice; best score counts)
+    attempts: 'unlimited',                 // self-paced only: 'one' (assignment) | 'set' (attempts_n) | 'unlimited' (practice); best score counts
+    attempts_n: 3,
     level: 'standard',                     // 'standard' | 'easy' (only rent, insurance, workers, ingredients and packaging)
     checks: 'on',                          // 'on': teams can check each worksheet step | 'off'
     show_answers: true,                    // show the answer key when the game ends
@@ -210,10 +240,32 @@ export function normalizeConfig(gameType, cfg = {}) {
     out.auto_advance = false;
     if (out.checks !== 'off') out.checks = 'on';
     if (out.pace !== 'self') out.pace = 'live';
-    if (out.attempts !== 'one') out.attempts = 'unlimited';
+    if (!['one', 'set'].includes(out.attempts)) out.attempts = 'unlimited';
+    out.attempts_n = clamp(Math.round(out.attempts_n), 1, 50);
     if (out.level !== 'easy') out.level = 'standard';
     if (out.pace === 'self') { out.team_mode = 'individual'; out.round_seconds = 0; }
     if (out.level === 'easy') { out.lease = 0; out.sublet = 0; out.card_fee = 0; out.energy_cost = 0; out.extras_cost = 0; }
+  }
+  if (SOLO_GAMES.includes(gameType)) {
+    if (out.pace !== 'self') out.pace = 'live';
+    if (!['one', 'unlimited'].includes(out.attempts)) out.attempts = 'set';
+    out.attempts_n = clamp(Math.round(out.attempts_n), 1, 50);
+    if (out.grade_by !== 'completion') out.grade_by = 'performance';
+    if (out.pace === 'self') {
+      out.team_mode = 'individual'; out.round_seconds = 0;
+      out.rounds = clamp(Math.round(out.rounds), 3, 30);
+      if (gameType === 'competitive') out.market_rule = 'fixed';
+      if (gameType === 'monopoly') {
+        out.demand_a_change = clamp(out.demand_a_change, 0, 60);
+        out.demand_b_change = clamp(out.demand_b_change, 0, 60);
+      }
+    }
+  }
+  if (gameType === 'pd_tournament') {
+    if (out.pace !== 'self') out.pace = 'live';
+    if (out.pace === 'self') out.team_mode = 'individual';
+    if (out.grade_by !== 'completion') out.grade_by = 'points';
+    out.rank_bonus = clamp(out.rank_bonus, 0, 100);
   }
   if (out.team_mode !== 'teams') out.team_mode = 'individual';
   if ('wage' in base && gameType !== 'costs' && (cfg.wage !== undefined || cfg.mc_intercept === undefined)) {
@@ -473,12 +525,15 @@ export function closeCostsSelfPaced(rawConfig, teams, decisions = {}, scored = {
   const results = [];
   const finalRows = {};
   for (const t of teams) {
-    if (scored?.[t.id]) { finalRows[t.id] = scored[t.id]; continue; }
+    const prev = scored?.[t.id];
+    // A submission stands. Work that was only saved is scored again, in case an extension let the student go on.
+    if (prev && !prev.auto) { finalRows[t.id] = prev; continue; }
     const d = decisions?.[t.id];
-    if (!d) continue;
+    if (!d) { if (prev) finalRows[t.id] = prev; continue; }
     const sc = scoreSchedule(m, d.schedule || {});
-    const payload = { ...sc, attempt: 0, best_score: sc.score, auto: true, cumulative: sc.score };
-    results.push({ round_no: 1, team_id: t.id, payload, earnings: sc.score });
+    const payload = { ...sc, attempt: 0, best_score: Math.max(sc.score, NUM(prev?.best_score, 0)), auto: true };
+    payload.cumulative = payload.best_score;
+    results.push({ round_no: 1, team_id: t.id, payload, earnings: payload.best_score });
     finalRows[t.id] = payload;
   }
   const board = teams.map((t) => ({ team_id: t.id, name: t.name, total: round2(NUM(finalRows[t.id]?.best_score, 0)), rounds: finalRows[t.id] ? 1 : 0 }))

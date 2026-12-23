@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runEngineAction } from '../supabase/functions/_shared/runner.js';
+import { runSolo } from '../supabase/functions/_shared/solo-runner.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = path.join(ROOT, process.env.SITE_DIR || 'site'); // SITE_DIR=dist serves the packed build
@@ -48,6 +49,8 @@ export async function rpc(fn, args = {}, user = null) {
 }
 
 const db = { rpc: (fn, args) => rpc(fn, args) };
+// What the assignment edge function does in production
+export const solo = (user, body) => runSolo({ user: { rpc: (fn, args) => rpc(fn, args, user) }, service: db }, body);
 
 // Engine loop: drain the local queue and run the timer check, like pg_cron would.
 let busy = false;
@@ -86,6 +89,7 @@ export function startServer(port = PORT) {
         if (url.pathname === '/dev/translate') {
           // Fake translator for local testing: picks a house strategy by keyword.
           const d = String(body.description || '').toLowerCase();
+          if (d.includes('quota')) return send(429, { error: "The AI translator hit Google's free limit (local test). Wait a minute and try again." });
           const code = d.includes('always defect') ? 'function strategy() { return "D"; }'
             : d.includes('loop') ? 'function strategy() { while (true) {} }'
             : 'function strategy(myMoves, theirMoves, round) {\n  // copy their last move\n  if (round === 1) return "C";\n  return theirMoves[theirMoves.length - 1];\n}';
@@ -93,10 +97,14 @@ export function startServer(port = PORT) {
           else await rpc('consume_demo_translation', {}, req.headers['x-dev-user']);
           return send(200, { code, explanation: '1. (Local test translator) ' + (d.includes('always defect') ? 'Always defect.' : 'Cooperate first, then copy their last move.'), assumptions: [] });
         }
+        if (url.pathname === '/dev/assignment') {
+          try { return send(200, await solo(req.headers['x-dev-user'] || null, body)); }
+          catch (e) { return send(400, { error: e.message, field: e.field ?? null }); }
+        }
         if (url.pathname.startsWith('/rpc/')) {
           const fn = url.pathname.slice(5);
           const data = await rpc(fn, body, req.headers['x-dev-user'] || null);
-          if (['submit_decision', 'instructor_control'].includes(fn)) engineTick();
+          if (['submit_decision', 'instructor_control', 'create_session', 'costs_submit'].includes(fn)) engineTick();
           return send(200, data);
         }
       }
