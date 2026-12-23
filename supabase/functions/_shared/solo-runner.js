@@ -15,7 +15,7 @@ export async function runSolo({ user, service }, body) {
   if (body.action === 'start') {
     if (g.active && g.open) return { solo: g.solo }; // already playing (another tab, or a double-click)
     if (!g.solo.can_start) throw new Error(g.open ? 'You have used all your attempts.' : 'The due date has passed, so you can\'t start a new attempt.');
-    const seed = attemptSeed(g.base_seed, g.next_attempt);
+    const seed = attemptSeed(g.game_type, g.config, g.base_seed, uid, g.next_attempt);
     // The practice round comes before the first attempt only.
     const a = startSolo(g.game_type, g.config, seed, { practice: g.config.practice !== false && g.next_attempt === 1 });
     const solo = await service.rpc('solo_start', { p_session: session, p_user: uid,

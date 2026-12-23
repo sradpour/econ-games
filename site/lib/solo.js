@@ -3,7 +3,8 @@
 // the same code for the demo and for the instructor's preview.
 //
 // Round 0 is the unscored practice round; scored rounds are 1..rounds.
-// The attempt's seed fixes the whole sequence of demand curves or market prices, so an attempt can be replayed.
+// A scenario is one set of numbers for a whole attempt: the firm's costs, and a demand curve or market price per round.
+// The attempt's seed fixes its scenario, so an attempt can be replayed.
 import { normalizeConfig, resolveStage, makeRng, variableCost, SOLO_GAMES } from './engine.js';
 
 const ME = 'me';
@@ -12,11 +13,37 @@ const round1 = (v) => Math.round(v * 10) / 10;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
 
-/** A seed for one attempt: the assignment's secret seed and the attempt number, so classmates get the same sequence. */
-export function attemptSeed(baseSeed, attemptNo) {
-  const rng = makeRng((Number(baseSeed) ^ Math.imul(Number(attemptNo) || 1, 0x9E3779B1)) >>> 0);
+/** Mixes numbers and text into one seed. */
+function mixSeed(...parts) {
+  let h = 2166136261;
+  for (const ch of parts.join('|')) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  const rng = makeRng(h >>> 0);
   rng();
   return Math.floor(rng() * 4294967296);
+}
+
+/** The assignment's set of scenarios: one seed each, all with different costs as far as the settings allow. */
+export function scenarioSeeds(gameType, rawConfig, baseSeed) {
+  const c = soloConfig(gameType, rawConfig);
+  const seeds = [], seen = new Set();
+  for (let k = 0; seeds.length < c.scenarios; k++) {
+    const seed = mixSeed(baseSeed, k);
+    const key = JSON.stringify(scenarioCosts(gameType, c, seed));
+    if (seen.has(key) && k < 20 * c.scenarios) continue;
+    seen.add(key); seeds.push(seed);
+  }
+  return seeds;
+}
+
+/**
+ * The scenario one student gets on one attempt. Every student goes through the set in an order of their own, so
+ * classmates rarely have the same numbers, and nobody meets a scenario again before seeing them all.
+ */
+export function attemptSeed(gameType, rawConfig, baseSeed, student, attemptNo) {
+  const seeds = scenarioSeeds(gameType, rawConfig, baseSeed);
+  const rng = makeRng(mixSeed(baseSeed, 'order', student));
+  for (let i = seeds.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [seeds[i], seeds[j]] = [seeds[j], seeds[i]]; }
+  return seeds[(Math.max(1, Number(attemptNo) || 1) - 1) % seeds.length];
 }
 
 /** The assignment's settings, cleaned, with limits widened so they never get in the way of the best answer. */
@@ -29,6 +56,23 @@ export function soloConfig(gameType, rawConfig) {
     c.max_quantity = Math.max(c.max_quantity, Math.ceil(Math.max(...g.a)));
   }
   return c;
+}
+
+const COST_KEYS = ['wage', 'material_price', 'fixed_cost'];
+/** The settings with one scenario's costs filled in. `info` is what a round shows the student. */
+export const withCosts = (rawConfig, info) => ({ ...rawConfig, ...Object.fromEntries(COST_KEYS.filter((k) => info?.[k] !== undefined).map((k) => [k, info[k]])) });
+
+/** The firm's costs in the scenario with this seed: near the instructor's numbers, and always gradable. */
+function scenarioCosts(gameType, c, seed) {
+  const base = Object.fromEntries(COST_KEYS.map((k) => [k, c[k]]));
+  if (!(c.cost_change > 0)) return base;
+  const step = { wage: c.wage >= 10 ? 1 : c.wage >= 4 ? 0.5 : 0.1, material_price: c.material_price >= 5 ? 0.5 : c.material_price >= 1 ? 0.2 : 0.05, fixed_cost: c.fixed_cost >= 50 ? 10 : c.fixed_cost >= 10 ? 2 : 0.5 };
+  const rng = makeRng((seed ^ 0x5bd1e995) >>> 0);
+  for (let tries = 0; tries < 40; tries++) {
+    const costs = Object.fromEntries(COST_KEYS.map((k) => { const g = gridAround(c[k], c.cost_change, step[k]); return [k, g.length ? pick(rng, g) : c[k]]; }));
+    if (!costsProblem(gameType, soloConfig(gameType, { ...c, ...costs }))) return costs;
+  }
+  return base;
 }
 
 export const sitOutProfit = (c) => -round2(c.fixed_cost * (1 - c.avoidable_share));
@@ -132,9 +176,8 @@ function drawMonopoly(c, seed) {
     if (!best || total(seq) > total(best)) best = seq;
     if (avg > 0 && total(seq) >= 0.25 * avg * c.rounds) { best = seq; break; }
   }
-  const practice = pick(rng, curves);
-  const rounds = best.map((info) => ({ info, best: value.get(info) }));
-  return { rounds, practice: { info: practice, best: value.get(practice) }, best_total: round2(total(best)) };
+  const mk = (x) => ({ info: { ...x, ...costsOf(c) }, best: value.get(x) });
+  return { rounds: best.map(mk), practice: mk(pick(rng, curves)), best_total: round2(total(best)) };
 }
 
 function drawCompetitive(c, seed) {
@@ -156,24 +199,30 @@ function drawCompetitive(c, seed) {
     for (let k = 0; k < 20 && grid.normal.length > 1 && P === seq[r - 1]; k++) P = pick(rng, grid.normal);
     seq[r] = P;
   }
-  const mk = (P) => { const info = { market_price: P }; return { info, best: bestCompetitive(c, info) }; };
+  const mk = (P) => { const info = { market_price: P, ...costsOf(c) }; return { info, best: bestCompetitive(c, info) }; };
   const rounds = seq.map(mk);
   return { rounds, practice: mk(pick(rng, grid.normal)), best_total: round2(rounds.reduce((s, x) => s + x.best.profit, 0)) };
 }
 
-/** Every round's demand curve or market price, with the best answer to each. Never send this to a student's browser. */
+const costsOf = (c) => Object.fromEntries(COST_KEYS.map((k) => [k, c[k]]));
+
+/** One scenario: the costs, every round's demand curve or market price, and the best answers. Never send it to a student. */
 export function soloPlan(gameType, rawConfig, seed) {
-  const c = soloConfig(gameType, rawConfig);
-  return gameType === 'monopoly' ? drawMonopoly(c, seed) : drawCompetitive(c, seed);
+  const base = soloConfig(gameType, rawConfig);
+  const c = soloConfig(gameType, { ...base, ...scenarioCosts(gameType, base, seed) });
+  return { costs: costsOf(c), ...(gameType === 'monopoly' ? drawMonopoly(c, seed) : drawCompetitive(c, seed)) };
 }
 
 /** Can these settings be graded? Returns null when they can, or a sentence saying what to change. */
 export function soloProblem(gameType, rawConfig) {
   let c;
   try { c = soloConfig(gameType, rawConfig); } catch (e) { return e.message; }
+  return costsProblem(gameType, c);
+}
+function costsProblem(gameType, c) {
   if (!(c.mc_slope > 0)) return 'Marginal cost must rise with output. Set a wage above $0.';
   if (gameType === 'monopoly') {
-    for (let k = 1; k <= 25; k++) {
+    for (let k = 1; k <= 10; k++) {
       if (!(drawMonopoly(c, k * 7919).best_total > 0)) {
         return 'With these settings even the best choices lose money over the whole game, so it cannot be graded. Lower the fixed cost or the wage, raise the demand intercept, or make demand change less between rounds.';
       }
@@ -197,6 +246,7 @@ export function startSolo(gameType, rawConfig, seed, { practice = false } = {}) 
   const problem = soloProblem(gameType, rawConfig);
   if (problem) throw new Error(problem);
   const plan = soloPlan(gameType, rawConfig, seed);
+  if (!(gameType !== 'monopoly' || plan.best_total > 0)) throw new Error('These settings cannot be graded. Ask your instructor to check them.');
   const state = { plan, engine: freshEngine(), points: {}, profit: {} };
   const round_no = practice ? 0 : 1;
   return { state, round_no, info: publicInfo(plan, round_no) };
@@ -243,7 +293,7 @@ export function decisionProblem(gameType, rawConfig, d) {
  * on the server until the student may see it) and `result` is what the student sees right away.
  */
 export function playSolo(gameType, rawConfig, seed, state0, roundNo, decision) {
-  const c = soloConfig(gameType, rawConfig);
+  const c = soloConfig(gameType, withCosts(rawConfig, state0.plan.costs));
   const problem = decisionProblem(gameType, rawConfig, decision);
   if (problem) throw new Error(problem.message);
   const state = structuredClone(state0);
@@ -282,7 +332,7 @@ export function playSolo(gameType, rawConfig, seed, state0, roundNo, decision) {
 
 const usd = (v) => `${v < 0 ? '−' : ''}$${Math.abs(v).toFixed(2)}`;
 
-/** A nudge that does not give the answer away. */
+/** What the student could have done better, in a sentence. */
 export function hintFor(gameType, c, info, p, best) {
   const units = c.product_plural || 'units';
   if (p.profit >= best.profit - 0.005) return 'This was the best choice you could make this round.';
@@ -301,9 +351,9 @@ export function hintFor(gameType, c, info, p, best) {
     : `Your last ${units} added less to revenue than they cost to make. Try a higher price and fewer ${units}.`;
 }
 
-/** Why the best choice is best, with this round's numbers. Only show it once the answer may be revealed. */
+/** Why the best choice is best, with this round's numbers. For after the attempt. */
 export function explainBest(gameType, rawConfig, info, best) {
-  const c = soloConfig(gameType, rawConfig);
+  const c = soloConfig(gameType, withCosts(rawConfig, info));
   const units = c.product_plural || 'units';
   const out = sitOutProfit(c);
   if (!best.participate) {

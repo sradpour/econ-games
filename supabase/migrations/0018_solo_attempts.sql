@@ -35,7 +35,7 @@ create table if not exists public.solo_rounds (
   info jsonb not null,
   decision jsonb not null,
   result jsonb not null,
-  review jsonb not null,              -- best answer and points; only shown once the answers may be revealed
+  review jsonb not null,              -- best answer and points; only shown once the attempt is over
   hint text not null default '',
   decided_at timestamptz not null default now(),
   primary key (attempt_id, round_no)
@@ -53,14 +53,12 @@ declare
   v_limit int := private.attempt_limit(p_session, p_user);
   v_used int;
   v_active boolean;
-  v_reveal boolean;
 begin
   select count(*), coalesce(bool_or(status = 'active'), false) into v_used, v_active
     from public.solo_attempts where session_id = p_session.id and user_id = p_user and status <> 'reset';
-  -- Best answers: once this student can't use them any more.
-  v_reveal := not v_open or (v_used >= v_limit and not v_active);
+  -- Best answers show as soon as an attempt is over: the next attempt, and most classmates, have other numbers.
   return jsonb_build_object(
-    'open', v_open, 'limit', v_limit, 'used', v_used, 'reveal', coalesce(v_reveal, false),
+    'open', v_open, 'limit', v_limit, 'used', v_used,
     'can_start', v_open and not v_active and coalesce(v_used < v_limit, true),
     'attempts', coalesce((select jsonb_agg(jsonb_build_object(
         'id', a.id, 'attempt_no', a.attempt_no,
@@ -69,8 +67,7 @@ begin
         'score', case when a.status = 'submitted' or not v_open then a.score end, 'profit', a.profit, 'played', a.played,
         'started_at', a.started_at, 'submitted_at', a.submitted_at,
         'rounds', coalesce((select jsonb_agg(jsonb_build_object('round_no', r.round_no, 'info', r.info, 'result', r.result)
-            || case when a.status = 'submitted' or not v_open then jsonb_build_object('hint', r.hint) else '{}' end
-            || case when v_reveal then jsonb_build_object('review', r.review) else '{}' end order by r.round_no)
+            || case when a.status = 'submitted' or not v_open then jsonb_build_object('hint', r.hint, 'review', r.review) else '{}' end order by r.round_no)
           from public.solo_rounds r where r.attempt_id = a.id), '[]')) order by a.attempt_no)
       from public.solo_attempts a where a.session_id = p_session.id and a.user_id = p_user and a.status <> 'reset'), '[]'));
 end $$;

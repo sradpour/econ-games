@@ -195,7 +195,7 @@ export function soloDemoAct({ action, round_no, decision }) {
   const t = trial;
   const active = t.attempts.find((a) => a.status === 'active');
   if (action === 'start' && !active) {
-    const no = t.attempts.length + 1, seed = attemptSeed(t.seed, no);
+    const no = t.attempts.length + 1, seed = attemptSeed(t.type, t.config, t.seed, 'me', no);
     const s = startSolo(t.type, t.config, seed, { practice: t.config.practice && no === 1 });
     t.attempts.push({ id: `trial-${no}`, attempt_no: no, status: 'active', seed, state: s.state, round_no: s.round_no, info: s.info, rounds: [], score: 0, profit: 0, played: 0 });
   }
@@ -215,10 +215,9 @@ function trialState() {
   const t = trial;
   const active = t.attempts.some((a) => a.status === 'active');
   const used = t.attempts.length;
-  const reveal = t.limit !== null && used >= t.limit && !active;
-  return { open: true, limit: t.limit, used, reveal, can_start: !active && (t.limit === null || used < t.limit),
+  return { open: true, limit: t.limit, used, can_start: !active && (t.limit === null || used < t.limit),
     attempts: t.attempts.map(({ seed, state, ...a }) => ({ ...a, score: a.status === 'submitted' ? a.score : null,
-      rounds: a.rounds.map(({ review, hint, ...r }) => ({ ...r, ...(a.status === 'submitted' ? { hint } : {}), ...(reveal ? { review } : {}) })) })) };
+      rounds: a.rounds.map(({ review, hint, ...r }) => ({ ...r, ...(a.status === 'submitted' ? { hint, review } : {}) })) })) };
 }
 function publishTrial() {
   const t = trial;

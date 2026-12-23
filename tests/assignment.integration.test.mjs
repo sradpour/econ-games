@@ -98,16 +98,25 @@ test('monopoly assignment: opens by itself; two students on different rounds; pr
   const g0 = await as(S[0])('get_state', { p_session: id }), g1 = await as(S[1])('get_state', { p_session: id });
   assert.equal(act(g0.solo).round_no, 3);
   assert.equal(act(g1.solo).round_no, 0);
-  // Same demand curves for both students
   const b = await play(S[1], id, out);
   a = await play(S[0], id, useBest);
-  assert.deepEqual(a.attempts[0].rounds.map((r) => r.info), b.attempts[0].rounds.map((r) => r.info));
   assert.equal(a.attempts[0].score, 100);
   assert.equal(a.attempts[0].status, 'submitted', 'finishing the last round submits it');
   assert.equal(b.attempts[0].score, 0);
   assert.equal(a.can_start, false);
   assert.ok(a.attempts[0].rounds[1].review.best.quantity > 0, 'answers show once the only attempt is used');
   await fails(start(S[0], id), /used all your attempts/);
+});
+
+test('scenarios: students get different numbers; with one scenario, everyone gets the same', async () => {
+  const numbers = async (cfg) => {
+    const id = await create('monopoly', { rounds: 3, practice: false, ...cfg });
+    const out = [];
+    for (const e of S) { await open(e, id); out.push(JSON.stringify(act(await start(e, id)).info)); }
+    return new Set(out).size;
+  };
+  assert.ok(await numbers({}) >= 4, 'six students, mostly different numbers');
+  assert.equal(await numbers({ scenarios: 1 }), 1);
 });
 
 test('a round is played once: double-clicks, stale tabs and resent rounds change nothing', async () => {
@@ -158,21 +167,19 @@ test('the browser cannot set a score, see hidden information, or read another st
   await fails(as(S[0])('submit_decision', { p_session: id, p_payload: { price: 1 } }), /closed/);
 });
 
-test('attempts: new sequence each time, best finished score counts, answers stay hidden until attempts run out', async () => {
+test('attempts: new sequence each time, best finished score counts, answers show after each finished attempt', async () => {
   const id = await create('competitive', { rounds: 4, attempts: 'set', attempts_n: 2 });
   await open(S[0], id);
   await start(S[0], id);
   let sl = await play(S[0], id, useBest);
   assert.equal(sl.attempts[0].score, 100);
-  assert.equal(sl.reveal, false);
-  assert.equal(sl.attempts[0].rounds[1].review, undefined);
-  assert.ok(sl.attempts[0].rounds[1].hint, 'hints instead');
+  assert.ok(sl.attempts[0].rounds.every((r) => r.review.best), 'best answers show once the attempt is finished');
   sl = await start(S[0], id);
+  assert.ok(!JSON.stringify(act(sl)).includes('best'), 'never for the attempt being played');
   assert.equal(act(sl).round_no, 1, 'practice comes before the first attempt only');
   sl = await play(S[0], id, out);
   const infos = sl.attempts.map((x) => JSON.stringify(x.rounds.filter((r) => r.round_no > 0).map((r) => r.info.market_price)));
   assert.notEqual(infos[0], infos[1]);
-  assert.equal(sl.reveal, true);
   const r = await row(S[0], id);
   assert.equal(r.score, 100);
   assert.equal(r.attempts, 2);
@@ -413,7 +420,7 @@ test('completion grading: finishing earns 100 whatever the profit', async () => 
   const sl = await play(S[0], id, out);
   assert.equal(sl.attempts[0].score, 100);
   assert.equal(sl.can_start, true);
-  assert.equal(sl.reveal, false, 'unlimited attempts: answers wait until it closes');
+  assert.ok(sl.attempts[0].rounds[0].review.best, 'answers show as soon as an attempt is finished');
   await T('instructor_control', { p_session: id, p_action: 'finish' });
-  assert.equal((await as(S[0])('get_state', { p_session: id })).solo.reveal, true);
+  assert.equal((await as(S[0])('get_state', { p_session: id })).solo.can_start, false);
 });

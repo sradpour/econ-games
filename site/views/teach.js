@@ -2,7 +2,7 @@ import { html, store, setState, setUi, on, toast, rerender, plural, confirmed, f
 import { rpc } from '../lib/api.js';
 import { GAME_LABELS, GAME_INFO, SETTINGS, defaultsFor, MARKETS, STORIES, COST_STORIES, normalizeConfig } from '../lib/games.js';
 import { benchmarks, costsModel, isSelfPaced, isSolo } from '../lib/engine.js';
-import { soloProblem, soloPlan } from '../lib/solo.js';
+import { soloProblem, soloPlan, scenarioSeeds } from '../lib/solo.js';
 import { scene } from './scenes.js';
 import { marginalProduct } from '../lib/engine.js';
 import { go } from '../app.js';
@@ -236,9 +236,12 @@ function soloSummary(type, values) {
   let out;
   if (problem) out = html`<div class="error"><strong>This assignment can't be graded yet.</strong> ${problem}</div>`;
   else {
-    const p = soloPlan(type, values, 1);
     const c = normalizeConfig(type, { ...values, pace: 'self' });
-    out = html`<div class="note small">Every student gets the same ${type === 'monopoly' ? 'demand curves' : 'market prices'}, and each new attempt has a new set. For example, an attempt could be:
+    const p = soloPlan(type, values, scenarioSeeds(type, values, 1)[0]);
+    out = html`<div class="note small">${c.scenarios > 1 ? `There are ${c.scenarios} scenarios. Each student gets them in a different order, one per attempt, and sees the best answers after each attempt.`
+      : 'Every student gets the same numbers on every attempt, and sees the best answers after the first one.'}
+      ${c.scenarios > 1 && !(c.cost_change > 0) ? html`<strong>Costs are the same in every scenario, so students can reuse best answers they have seen.</strong>` : ''}
+      For example, with a wage of ${'$'}${p.costs.wage.toFixed(2)}, raw material at ${'$'}${p.costs.material_price.toFixed(2)} and a fixed cost of ${'$'}${p.costs.fixed_cost.toFixed(2)}:
       ${type === 'monopoly' ? p.rounds.map((r) => `Q = ${r.info.demand_a} − ${r.info.demand_b}P (best: ${r.best.participate ? `${r.best.quantity} at ${'$'}${r.best.price.toFixed(2)}` : 'sit out'})`).join('; ')
         : p.rounds.map((r) => `${'$'}${r.info.market_price.toFixed(2)} (best: ${r.best.participate ? `make ${r.best.quantity}` : 'sit out'})`).join('; ')}.
       Playing it takes about ${5 + 2 * c.rounds} minutes.</div>`;

@@ -35,6 +35,8 @@ An assignment opens as soon as you create it. Each student works alone, at their
 | Due date | Any time, or none | On, one week ahead, 11:59 PM (assignments); off (live tournaments) |
 | Attempts | One, a set number, or unlimited; the best score counts | A set number: 3 (costs game: unlimited) |
 | Rounds (monopoly, perfect competition) | 3 to 30 scored rounds | 8 |
+| Different scenarios | 1 to 50; 1 = the same numbers for everyone | 20 |
+| Costs differ between scenarios by up to | 0 to 50% | 20% |
 | Practice round first, not scored | On or off; it comes before the first attempt only | On |
 | Grade by | Performance or completion | Performance (tournament: completion) |
 | Demand changes between rounds (monopoly) | Intercept and slope, up to ± a percentage | ±25% and ±20% |
@@ -48,7 +50,7 @@ An assignment opens as soon as you create it. Each student works alone, at their
 - Rounds not played earn 0. A student with no finished attempt at the due time gets the unfinished one as it stands, marked "incomplete".
 - In grade files, blank means never started and 0 means started but earned nothing.
 
-Every student gets the same demand curves or prices, and each new attempt has a new set. Best answers appear once a student has no attempts left or the assignment has closed; until then they see hints.
+**Scenarios.** Each assignment has a set of scenarios (20 by default, 1 to 50). A scenario has its own wage, raw material price and fixed cost (within ±20% of your numbers by default) and its own demand curves or market prices, so the best answers differ. Each student goes through the set in an order of their own, one scenario per attempt, and meets no scenario twice before seeing them all. Two classmates will sometimes have the same one. After each attempt students see the best answers with the reasons, and can try again with new numbers. Set the number of scenarios to 1 to give everyone the same numbers. The set comes from the assignment's secret seed, so nothing needs to be prepared by hand.
 
 **Extensions.** On the game's page, "Manage" next to a student gives them a later due date, extra attempts, or both. Closing the assignment for the class leaves that student open. If everything has already closed, it opens again for that student only. "Close it for everyone" also ends the extensions. An assignment is fully closed (and the costs answer key appears) only when the last extension is over.
 
@@ -56,7 +58,7 @@ Every student gets the same demand curves or prices, and each new attempt has a 
 
 **Strategy tournament.** Submissions close at the due date, but the tournament waits for you: the class page and the game page show "Submissions closed: ready to run". Students can join for as long as strategies are being written. If the AI translator is unavailable, students keep their text and can choose and adjust a ready-made strategy.
 
-**How it stays fair.** The browser sends only decisions; the `assignment` edge function plays the round with the same engine as live games and saves it. A round can be played only once, whatever is clicked twice or open in another tab. The random seed is saved, so an attempt can be replayed if a grade is questioned; it is never sent to a browser, and neither are best answers before they may be seen.
+**How it stays fair.** The browser sends only decisions; the `assignment` edge function plays the round with the same engine as live games and saves it. A round can be played only once, whatever is clicked twice or open in another tab. The random seed is saved, so an attempt can be replayed if a grade is questioned; it is never sent to a browser, and neither are the best answers of an attempt that is still being played.
 
 Every game also has a **demo mode** (`#/demo`, no sign-in needed): play alone against simulated players, with no timer and nothing saved. Assignment demos: `#/demo/monopoly/assignment` and `#/demo/competitive/assignment`.
 

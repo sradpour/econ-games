@@ -48,6 +48,8 @@ const ASSIGNMENT = {
   attempts_n: 3,
   practice: true,            // assignments only: an unscored practice round comes first
   grade_by: 'performance',   // assignments only: 'performance' | 'completion' (share of the scored rounds played)
+  scenarios: 20,             // assignments only: how many different sets of numbers; each attempt and student gets its own
+  cost_change: 20,           // assignments only: each scenario's wage, material price and fixed cost are within ± this %
 };
 
 const MARKET_COMMON = {
@@ -251,6 +253,8 @@ export function normalizeConfig(gameType, cfg = {}) {
     if (!['one', 'unlimited'].includes(out.attempts)) out.attempts = 'set';
     out.attempts_n = clamp(Math.round(out.attempts_n), 1, 50);
     if (out.grade_by !== 'completion') out.grade_by = 'performance';
+    out.scenarios = clamp(Math.round(out.scenarios), 1, 50);
+    out.cost_change = clamp(out.cost_change, 0, 50);
     if (out.pace === 'self') {
       out.team_mode = 'individual'; out.round_seconds = 0;
       out.rounds = clamp(Math.round(out.rounds), 3, 30);

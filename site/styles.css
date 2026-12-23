@@ -268,6 +268,7 @@ table { border-collapse: collapse; width: 100%; }
 .mini th, .mini td, .board th, .board td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .mini th:first-child, .mini td:first-child, .board th:nth-child(2), .board td:nth-child(2) { text-align: left; }
 .mini th, .board th { font-size: .8rem; color: var(--muted); font-weight: 700; }
+.history .mini th, .history .mini td { padding-inline: 4px; }
 .mini tr.hl td { background: var(--hi); color: var(--hi-ink); }
 .board tr.me td, .mini tr.me td { background: var(--hi); color: var(--hi-ink); font-weight: 700; }
 .board td:first-child { font-weight: 700; color: var(--muted); width: 2.5em; }

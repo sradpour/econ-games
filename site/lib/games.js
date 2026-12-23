@@ -68,7 +68,17 @@ const cap = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1);
 const a_an = (w) => (/^[aeiou]/i.test(w) ? 'an' : 'a');
 export const rentOf = (c) => c.fixed_cost * (1 - c.avoidable_share);
 export const equipmentOf = (c) => c.fixed_cost * c.avoidable_share;
+/** In an assignment whose costs differ by attempt, exact costs exist only once an attempt has started. */
+const costsVary = (c) => c.pace === 'self' && c.cost_change > 0 && c.scenarios > 1 && !c.costs_known;
 export function productionLines(c) {
+  if (costsVary(c)) {
+    return [
+      `Making ${c.product_plural} takes labor, paid by the hour, plus ${c.material_name}: ${c.material_qty} ${c.material_unit} per ${c.product}.`,
+      `The first hour of labor makes ${c.base_productivity} ${c.product_plural}. Each extra hour makes fewer than the one before (your kitchen gets crowded), so every extra ${c.product} costs more than the last.`,
+      'You pay rent every round no matter what. You save the cost of equipment and utilities if you sit a round out.',
+      'The wage, the price of ingredients and the fixed costs are different in every attempt. You see them when you start.',
+    ];
+  }
   return [
     `Making ${c.product_plural} takes labor at ${money2(c.wage)} per hour, plus ${c.material_name}: ${c.material_qty} ${c.material_unit} per ${c.product} at ${money2(c.material_price)} per ${c.material_unit}.`,
     `The first hour of labor makes ${c.base_productivity} ${c.product_plural}. Each extra hour makes fewer than the one before (your kitchen gets crowded), so every extra ${c.product} costs more than the last.`,
@@ -241,7 +251,7 @@ const self = (c) => c.pace === 'self';
 const onlyLive = (list) => list.map((s) => ({ ...s, showIf: (c) => live(c) && (!s.showIf || s.showIf(c)) }));
 const pace = (help) => S('pace', 'How it runs', 'select', help, { options: [['live', 'Live in class'], ['self', 'Assignment: any time, on their own']] });
 const attemptSettings = [
-  S('attempts', 'Attempts', 'select', 'The best score counts. Best answers are shown once a student has no attempts left, or when the assignment closes.',
+  S('attempts', 'Attempts', 'select', 'The best score counts. Students see the best answers after each attempt; the next attempt has new numbers.',
     { options: [['one', 'One'], ['set', 'A set number'], ['unlimited', 'Unlimited']], showIf: self }),
   S('attempts_n', 'How many attempts', 'number', '', { min: 2, max: 50, step: 1, showIf: (c) => self(c) && c.attempts === 'set' }),
 ];
@@ -251,6 +261,8 @@ const soloSettings = [
   ...attemptSettings,
   S('grade_by', 'Grade by', 'select', 'Performance: how close profit is to the best possible. Completion: finishing every round earns 100.',
     { options: [['performance', 'Performance'], ['completion', 'Completion']], showIf: self }),
+  S('scenarios', 'Different scenarios', 'number', 'Sets of numbers. Each student gets them in a different order, one per attempt, so classmates rarely have the same one. 1 = everyone gets the same numbers.', { min: 1, max: 50, step: 1, showIf: self }),
+  S('cost_change', 'Costs differ between scenarios by up to ±%', 'number', 'Wage, raw material price and fixed cost. This is what makes the best answers different, so keep it above 0.', { min: 0, max: 50, step: 5, showIf: self }),
   S('practice', 'Practice round first (not scored)', 'bool', '', { showIf: self }),
 ];
 const marketTiming = [
@@ -352,7 +364,7 @@ export const SETTINGS = {
   monopoly: [...soloSettings, ...onlyLive([...teamSettings, ...marketTiming]), ...costs,
     S('demand_a', 'Demand intercept a', 'number', 'Demand: Q = a − b × P (shown to students).', { min: 1, step: 5 }),
     S('demand_b', 'Demand slope b', 'number', '', { min: 0.1, step: 0.5 }),
-    S('demand_a_change', 'Intercept changes between rounds by up to ±%', 'number', 'Each round gets a new demand curve within these limits. Every student gets the same ones. 0 = it never changes.', { min: 0, max: 60, step: 5, showIf: self }),
+    S('demand_a_change', 'Intercept changes between rounds by up to ±%', 'number', 'Each round gets a new demand curve within these limits. 0 = it never changes.', { min: 0, max: 60, step: 5, showIf: self }),
     S('demand_b_change', 'Slope changes between rounds by up to ±%', 'number', '', { min: 0, max: 60, step: 5, showIf: self }),
     S('demand_noise', 'Random demand shocks', 'number', '0 = demand is exactly as shown.', { min: 0, max: 0.5, step: 0.05 }),
     S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1, showIf: live }), S('max_quantity', 'Highest allowed quantity', 'number', '', { min: 1, showIf: live }),
@@ -447,7 +459,8 @@ export function quizFor(gameType, cfg) {
     return Q(`You are making ${q} ${c.product_plural}. One more hour of labor would add ${mpTxt} ${c.product_plural}. Labor costs ${money2(c.wage)} an hour and ${c.material_name} cost ${money2(mat)} per ${c.product}. What does one more ${c.product} cost you?`,
       m(mc), uniq(m(mc), [m(c.wage / mp), m(c.wage), m(c.wage * mp + mat), m(mat)]));
   };
-  const sitQ = () => Q(c.wage ? 'If you sit a round out, what do you still pay that round?' : 'If you sit a round out, what do you pay that round?', m(sitOut),
+  const sitQ = () => costsVary(c) ? Q('If you sit a round out, what do you still pay that round?', 'Only the rent',
+    ['Nothing', 'Rent, equipment and utilities', `Wages and ${c.material_name}`]) : Q(c.wage ? 'If you sit a round out, what do you still pay that round?' : 'If you sit a round out, what do you pay that round?', m(sitOut),
     uniq(m(sitOut), [m(0), m(c.fixed_cost), m(c.fixed_cost * 2)]));
   const mpQ = () => Q(`Why does each extra ${c.product} cost more to make than the last?`, 'Each extra hour of labor adds fewer units than the one before',
     ['The wage goes up every hour', `The price of ${c.material_name} rises as you buy more`, 'Rent goes up when you produce more']);

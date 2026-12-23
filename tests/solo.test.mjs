@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeRng, DEFAULTS, normalizeConfig, startGame, resolveStage, benchmarks, isSelfPaced, isSolo, attemptLimit, SELF_PACED_GAMES, SOLO_GAMES } from '../site/lib/engine.js';
-import { attemptSeed, soloConfig, soloPlan, soloProblem, startSolo, playSolo, soloScore, decisionProblem, bestMonopoly, sitOutProfit, explainBest } from '../site/lib/solo.js';
+import { attemptSeed, soloConfig, soloPlan, soloProblem, startSolo, playSolo, soloScore, decisionProblem, bestMonopoly, sitOutProfit, explainBest, scenarioSeeds, withCosts } from '../site/lib/solo.js';
 import { BOT_COUNT, botProfile, botDecide } from '../site/lib/bots.js';
 
 /** Plays a whole attempt; choose(info, best, roundNo) → decision */
@@ -21,7 +21,7 @@ function playAll(type, cfg, seed, choose, opts = {}) {
 }
 const useBest = (_i, best) => (best.participate ? { price: best.price, quantity: best.quantity } : { participate: false });
 const sitOut = () => ({ participate: false });
-const seeds = Array.from({ length: 40 }, (_, i) => attemptSeed(12345 + i, 1 + (i % 3)));
+const seeds = scenarioSeeds('monopoly', { scenarios: 40 }, 12345);
 
 test('shared files are identical on the website and the server', () => {
   for (const f of ['engine.js', 'bots.js', 'solo.js']) {
@@ -73,12 +73,8 @@ test('monopoly: no whole-number choice beats the "best" one (checked against the
   }
 });
 
-test('monopoly: demand changes within the limits; classmates share a sequence; attempts differ; sensible beats careless', () => {
+test('monopoly: demand changes within the limits, never twice the same in a row; sensible beats careless', () => {
   const cfg = { rounds: 10, demand_a_change: 20, demand_b_change: 10 };
-  const curves = (s) => soloPlan('monopoly', cfg, s).rounds.map((r) => `${r.info.demand_a}/${r.info.demand_b}`);
-  const s1 = attemptSeed(99, 1), s2 = attemptSeed(99, 2);
-  assert.deepEqual(curves(s1), curves(attemptSeed(99, 1)));
-  assert.notDeepEqual(curves(s1), curves(s2));
   for (const s of seeds) {
     const rounds = soloPlan('monopoly', cfg, s).rounds.map((r) => r.info);
     assert.ok(rounds.every((r) => r.demand_a >= 80 && r.demand_a <= 120 && r.demand_b >= 4.5 && r.demand_b <= 5.5));
@@ -115,8 +111,10 @@ test('perfect competition: every sequence has a shutdown round and a produce-at-
 
 test('perfect competition: P = MC scores about 100; sitting out is 100 in the low-price round and 0 otherwise', () => {
   for (const seed of seeds) {
-    const c = soloConfig('competitive', { rounds: 8 });
-    const pmc = playAll('competitive', { rounds: 8 }, seed, (i, best) => (best.participate ? { price: i.market_price, quantity: Math.round((i.market_price - c.mc_intercept) / c.mc_slope) } : { participate: false }));
+    const pmc = playAll('competitive', { rounds: 8 }, seed, (i, best) => {
+      const c = soloConfig('competitive', withCosts({}, i));
+      return best.participate ? { price: i.market_price, quantity: Math.round((i.market_price - c.mc_intercept) / c.mc_slope) } : { participate: false };
+    });
     assert.ok(pmc.score.score >= 99.9, String(pmc.score.score));
     const out = playAll('competitive', { rounds: 8 }, seed, sitOut);
     for (const x of out.log) assert.equal(x.review.points, x.review.best.participate ? 0 : 100);
@@ -125,15 +123,60 @@ test('perfect competition: P = MC scores about 100; sitting out is 100 in the lo
 });
 
 test('perfect competition: producing in a shutdown round loses points by the extra loss over the avoidable fixed cost', () => {
-  const seed = seeds[0];
-  const { log } = playAll('competitive', { rounds: 8 }, seed, (i) => ({ price: i.market_price, quantity: 20 }));
-  const c = soloConfig('competitive', {});
-  const low = log.filter((x) => !x.review.best.participate);
-  assert.ok(low.length);
-  for (const x of low) {
-    const want = Math.max(0, 100 - (100 * (sitOutProfit(c) - x.result.profit)) / 50);
-    assert.ok(Math.abs(x.review.points - want) < 0.06);
+  for (const seed of seeds) {
+    const { log } = playAll('competitive', { rounds: 8 }, seed, (i) => ({ price: i.market_price, quantity: 20 }));
+    const low = log.filter((x) => !x.review.best.participate);
+    assert.ok(low.length);
+    for (const x of low) {
+      const c = soloConfig('competitive', withCosts({}, x.info));
+      const want = Math.max(0, 100 - (100 * (sitOutProfit(c) - x.result.profit)) / (c.fixed_cost * c.avoidable_share));
+      assert.ok(Math.abs(x.review.points - want) < 0.06);
+    }
   }
+});
+
+test('scenarios: 20 by default, all different, near the chosen costs, and always gradable', () => {
+  for (const type of SOLO_GAMES) {
+    const set = scenarioSeeds(type, {}, 77);
+    assert.equal(set.length, 20);
+    assert.deepEqual(set, scenarioSeeds(type, {}, 77), 'the same set every time for one assignment');
+    assert.notDeepEqual(set, scenarioSeeds(type, {}, 78), 'another assignment has another set');
+    const plans = set.map((s) => soloPlan(type, {}, s));
+    assert.equal(new Set(plans.map((p) => JSON.stringify(p.costs))).size, 20, 'no two scenarios share their costs');
+    for (const p of plans) {
+      assert.ok(p.costs.wage >= 12 && p.costs.wage <= 18 && p.costs.fixed_cost >= 80 && p.costs.fixed_cost <= 120);
+      assert.ok(p.best_total > 0);
+      for (const r of p.rounds) assert.equal(r.info.wage, p.costs.wage, 'the student sees the costs that count');
+    }
+  }
+  assert.equal(scenarioSeeds('monopoly', { scenarios: 1 }, 5).length, 1);
+  assert.equal(scenarioSeeds('monopoly', { scenarios: 50, cost_change: 0 }, 5).length, 50, 'works even when costs never change');
+  assert.deepEqual(soloPlan('monopoly', { cost_change: 0 }, 5).costs, { wage: 15, material_price: 2, fixed_cost: 100 });
+});
+
+test('scenarios: a best answer from one attempt does not carry over to the next', () => {
+  // What is best at the same market price, across the set
+  const byPrice = {};
+  for (const s of scenarioSeeds('competitive', {}, 77)) for (const r of soloPlan('competitive', {}, s).rounds) (byPrice[r.info.market_price] ??= []).push(r.best.quantity);
+  assert.ok(new Set(byPrice[6]).size >= 4 && new Set(byPrice[7]).size >= 4);
+  // A student who copies the best answers of attempt 1 into attempt 2, round by round, does badly
+  for (const type of SOLO_GAMES) {
+    const scores = ['a', 'b', 'c', 'd', 'e', 'f'].map((who) => {
+      const [one, two] = [1, 2].map((k) => attemptSeed(type, {}, 77, who, k));
+      const old = soloPlan(type, {}, one).rounds;
+      return playAll(type, {}, two, (i, _b, n) => useBest(i, old[n - 1].best)).score.score;
+    });
+    assert.ok(scores.reduce((x, y) => x + y, 0) / 6 < 75, `${type} ${scores}`);
+  }
+});
+
+test('scenarios: each student has an order of their own and sees all of them before any repeats', () => {
+  const orderOf = (who) => Array.from({ length: 20 }, (_, k) => attemptSeed('monopoly', {}, 77, who, k + 1));
+  const students = Array.from({ length: 30 }, (_, i) => `student-${i}`);
+  for (const who of students) assert.equal(new Set(orderOf(who)).size, 20);
+  assert.equal(attemptSeed('monopoly', {}, 77, 'x', 21), attemptSeed('monopoly', {}, 77, 'x', 1));
+  assert.equal(new Set(students.map((w) => orderOf(w).join())).size, 30);
+  assert.ok(new Set(students.map((w) => orderOf(w)[0])).size >= 12, 'first scenarios are spread over the class');
 });
 
 test('an unfinished attempt: rounds not played earn 0; completion grading counts rounds', () => {
@@ -173,10 +216,10 @@ test('the same seed and decisions give the same attempt again; bad decisions are
   assert.ok(decisionProblem('monopoly', {}, null));
   // What opens a round never carries the answer or later rounds
   const { info } = startSolo('monopoly', {}, 7, { practice: true });
-  assert.deepEqual(Object.keys(info).sort(), ['demand_a', 'demand_b', 'practice', 'round_no']);
+  assert.deepEqual(Object.keys(info).sort(), ['demand_a', 'demand_b', 'fixed_cost', 'material_price', 'practice', 'round_no', 'wage']);
 });
 
-test('hints never contain the answer; explanations do', () => {
+test('hints name the mistake without the answer; explanations give the reason', () => {
   for (const type of SOLO_GAMES) {
     const { log } = playAll(type, { rounds: 8 }, seeds[3], (i) => ({ price: (i.market_price ?? 14) + 0, quantity: 12 }));
     for (const x of log) {
