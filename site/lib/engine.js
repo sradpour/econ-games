@@ -32,8 +32,8 @@ export const GAME_LABELS = {
 //   SELF_PACED_GAMES – can be created as an assignment: opens by itself, individual, optional due date.
 //   SOLO_GAMES       – played round by round in a saved game per student (solo.js). The others keep their own flow:
 //                      costs has its worksheet, the tournament has its strategy lab.
-export const SELF_PACED_GAMES = ['costs', 'monopoly', 'competitive', 'pd_tournament'];
-export const SOLO_GAMES = ['monopoly', 'competitive'];
+export const SELF_PACED_GAMES = ['costs', 'monopoly', 'competitive', 'oligopoly', 'monopolistic', 'pd_tournament'];
+export const SOLO_GAMES = ['monopoly', 'competitive', 'oligopoly', 'monopolistic'];
 export const isSelfPaced = (gameType, config) => SELF_PACED_GAMES.includes(gameType) && config?.pace === 'self';
 export const isSolo = (gameType, config) => SOLO_GAMES.includes(gameType) && config?.pace === 'self';
 /** How many attempts a student gets: a number, or null for unlimited. */
@@ -42,6 +42,14 @@ export function attemptLimit(config) {
   if (config?.attempts === 'set') return Math.max(1, Math.round(Number(config.attempts_n) || 1));
   return null;
 }
+// Optional questions after an assignment. Instructors read and mark the answers; nothing is graded automatically.
+const REFLECTION = { reflect: false, reflection_q1: '', reflection_q2: '', reflection_q3: '', reflection_min: 0 }; // min = words per answer
+/** The questions this assignment asks, with their number: [{ key: 'q1', text }] */
+export function reflectionQuestions(config) {
+  if (config?.pace !== 'self' || !(config.reflect === true || config.reflect === 'true')) return [];
+  return ['q1', 'q2', 'q3'].map((key) => ({ key, text: String(config[`reflection_${key}`] || '').trim() })).filter((x) => x.text);
+}
+export const wordCount = (text) => (String(text || '').match(/\S+/g) || []).length;
 const ASSIGNMENT = {
   pace: 'live',              // 'live': in class | 'self': an assignment, played alone at any time before the due date
   attempts: 'set',           // assignments only: 'one' | 'set' (attempts_n of them) | 'unlimited'; the best score counts
@@ -50,7 +58,12 @@ const ASSIGNMENT = {
   grade_by: 'performance',   // assignments only: 'performance' | 'completion' (share of the scored rounds played)
   scenarios: 20,             // assignments only: how many different sets of numbers; each attempt and student gets its own
   cost_change: 20,           // assignments only: each scenario's wage, material price and fixed cost are within ± this %
+  ...REFLECTION,
 };
+
+// Defaults that differ when a game is an assignment. With the live game's brand strength, spending the maximum on
+// branding every round is always best; these leave a real choice about how much to spend and when to stop.
+export const ASSIGNMENT_DEFAULTS = { monopolistic: { brand_appeal: 0.3, brand_loyalty: 0.2 } };
 
 const MARKET_COMMON = {
   rounds: 10,
@@ -92,7 +105,9 @@ export const DEFAULTS = {
     max_price: 20, max_quantity: 200,
   },
   monopolistic: {
-    ...MARKET_COMMON,
+    ...MARKET_COMMON, ...ASSIGNMENT,
+    buyers_change: 25,               // assignments only: each round's number of buyers is within ± this %
+    sensitivity_change: 25,          // assignments only: how much buyers care about price also moves within ± this %
     buyers_per_firm: 100,
     appeal: 3, price_sensitivity: 0.4, outside_weight: 0.1, demand_noise: 0.1,
     brand_decay: 0.7,                // brand stock carried to next round
@@ -102,7 +117,9 @@ export const DEFAULTS = {
     max_price: 40, max_quantity: 300, max_branding: 200,
   },
   oligopoly: {
-    ...MARKET_COMMON,
+    ...MARKET_COMMON, ...ASSIGNMENT,
+    buyers_change: 25,               // assignments only: each round's number of buyers is within ± this %
+    sensitivity_change: 25,          // assignments only: how much buyers care about price also moves within ± this %
     team_mode: 'teams',
     buyers_per_firm: 100,
     appeal: 3, price_sensitivity: 0.4, outside_weight: 0.1, demand_noise: 0.1,
@@ -123,6 +140,7 @@ export const DEFAULTS = {
     leaderboard: 'end', auto_advance: true,
   },
   pd_tournament: {
+    ...REFLECTION,
     team_mode: 'teams', team_size: 4,
     min_rounds: 10, max_rounds: 20, repeats: 3,
     payoff_T: 5, payoff_R: 3, payoff_P: 1, payoff_S: 0,
@@ -172,6 +190,7 @@ export const DEFAULTS = {
   // One long round: teams sort a firm's bills, build its cost table step by step and submit a supply schedule
   // (how many workers to hire, so how much to make, at each price). Scored on profit at every price vs the best possible.
   costs: {
+    ...REFLECTION,
     team_mode: 'teams', team_size: 4,
     round_seconds: 0,                      // 0 = no timer; the instructor ends the round
     pace: 'live',                          // 'live': one round in class, the instructor ends it | 'self': open any time, individual, submit to be scored
@@ -204,8 +223,8 @@ const round2 = (v) => Math.round(v * 100) / 100;
 
 /** Fill in defaults and coerce types so the rest of the engine can trust the config. */
 export function normalizeConfig(gameType, cfg = {}) {
-  const base = DEFAULTS[gameType];
-  if (!base) throw new Error(`Unknown game type: ${gameType}`);
+  if (!DEFAULTS[gameType]) throw new Error(`Unknown game type: ${gameType}`);
+  const base = cfg.pace === 'self' ? { ...DEFAULTS[gameType], ...ASSIGNMENT_DEFAULTS[gameType] } : DEFAULTS[gameType];
   const out = {};
   for (const [k, def] of Object.entries(base)) {
     const v = cfg[k];
@@ -263,6 +282,12 @@ export function normalizeConfig(gameType, cfg = {}) {
         out.demand_noise = 0; // demand is exactly as shown, or the best choice could not score 100
         out.demand_a_change = clamp(out.demand_a_change, 0, 60);
         out.demand_b_change = clamp(out.demand_b_change, 0, 60);
+      }
+      if (gameType === 'oligopoly' || gameType === 'monopolistic') {
+        out.demand_noise = 0; // the only uncertainty is what the rivals will do
+        out.buyers_change = clamp(out.buyers_change, 0, 60);
+        out.sensitivity_change = clamp(out.sensitivity_change, 0, 40);
+        if (gameType === 'monopolistic') out.brand_decay = clamp(out.brand_decay, 0, 0.95);
       }
     }
   }
@@ -407,7 +432,7 @@ export function logitDemand(firms, buyers, outsideWeight = 1) {
   return out;
 }
 
-function brandEffects(stock, c) {
+export function brandEffects(stock, c) {
   const appeal = c.appeal + c.brand_appeal * Math.log(1 + stock / c.brand_scale);
   const lambda = c.price_sensitivity * (1 - c.brand_loyalty * (stock / (stock + c.brand_scale)));
   return { appeal, lambda };

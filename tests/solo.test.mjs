@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeRng, DEFAULTS, normalizeConfig, startGame, resolveStage, benchmarks, isSelfPaced, isSolo, attemptLimit, SELF_PACED_GAMES, SOLO_GAMES } from '../site/lib/engine.js';
-import { roundTable, GAME_INFO, quizFor } from '../site/lib/games.js';
+import { roundTable, GAME_INFO, quizFor, customersAt, equationNote } from '../site/lib/games.js';
 import { attemptSeed, soloConfig, soloPlan, soloProblem, startSolo, playSolo, soloScore, decisionProblem, bestMonopoly, sitOutProfit, explainBest, scenarioSeeds, withCosts } from '../site/lib/solo.js';
 import { BOT_COUNT, botProfile, botDecide } from '../site/lib/bots.js';
 
@@ -22,10 +22,11 @@ function playAll(type, cfg, seed, choose, opts = {}) {
 }
 const useBest = (_i, best) => (best.participate ? { price: best.price, quantity: best.quantity } : { participate: false });
 const sitOut = () => ({ participate: false });
+const PLAIN = ['monopoly', 'competitive']; // no rivals: every round's best answer is known before it starts
 const seeds = scenarioSeeds('monopoly', { scenarios: 40 }, 12345);
 
 test('shared files are identical on the website and the server', () => {
-  for (const f of ['engine.js', 'bots.js', 'solo.js']) {
+  for (const f of ['engine.js', 'bots.js', 'solo.js', 'rivals.js']) {
     assert.equal(readFileSync(new URL(`../site/lib/${f}`, import.meta.url), 'utf8'), readFileSync(new URL(`../supabase/functions/_shared/${f}`, import.meta.url), 'utf8'), f);
   }
 });
@@ -37,7 +38,7 @@ test('one definition of self-paced games; live stays the default everywhere', ()
     assert.equal(isSelfPaced(t, normalizeConfig(t, { pace: 'self' })), true);
     assert.equal(normalizeConfig(t, { pace: 'self', team_mode: 'teams' }).team_mode, 'individual');
   }
-  assert.equal(isSelfPaced('oligopoly', { pace: 'self' }), false);
+  assert.equal(isSelfPaced('public_goods', { pace: 'self' }), false);
   assert.equal(isSolo('costs', { pace: 'self' }), false);
   assert.ok(SOLO_GAMES.every((t) => SELF_PACED_GAMES.includes(t)));
   assert.equal(attemptLimit({ attempts: 'one' }), 1);
@@ -137,7 +138,7 @@ test('perfect competition: producing in a shutdown round loses points by the ext
 });
 
 test('scenarios: 20 by default, all different, near the chosen costs, and always gradable', () => {
-  for (const type of SOLO_GAMES) {
+  for (const type of PLAIN) {
     const set = scenarioSeeds(type, {}, 77);
     assert.equal(set.length, 20);
     assert.deepEqual(set, scenarioSeeds(type, {}, 77), 'the same set every time for one assignment');
@@ -161,7 +162,7 @@ test('scenarios: a best answer from one attempt does not carry over to the next'
   for (const s of scenarioSeeds('competitive', {}, 77)) for (const r of soloPlan('competitive', {}, s).rounds) (byPrice[r.info.market_price] ??= []).push(r.best.quantity);
   assert.ok(new Set(byPrice[6]).size >= 4 && new Set(byPrice[7]).size >= 4);
   // A student who copies the best answers of attempt 1 into attempt 2, round by round, does badly
-  for (const type of SOLO_GAMES) {
+  for (const type of PLAIN) {
     const scores = ['a', 'b', 'c', 'd', 'e', 'f'].map((who) => {
       const [one, two] = [1, 2].map((k) => attemptSeed(type, {}, 77, who, k));
       const old = soloPlan(type, {}, one).rounds;
@@ -184,7 +185,7 @@ test('whatever the settings, the best choices score 100 and are always allowed',
   const tries = { monopoly: { demand_noise: [0.05, 0.5], demand_a: [60, 250], demand_b: [2, 9], demand_a_change: [0, 60], demand_b_change: [0, 60], avoidable_share: [0, 1], fixed_cost: [0, 150], max_price: [5], max_quantity: [20] },
     competitive: { price_range: [0, 8], price_step: [0.05, 1], above_market_k: [1, 200], market_price: [0, 7, 14], price_noise: [0.2], avoidable_share: [0, 1], max_price: [10, 60], max_quantity: [40, 500] } };
   let n = 0;
-  for (const type of SOLO_GAMES) for (const [key, values] of Object.entries(tries[type])) for (const v of values) {
+  for (const type of PLAIN) for (const [key, values] of Object.entries(tries[type])) for (const v of values) {
     const cfg = { rounds: 4, [key]: v };
     if (soloProblem(type, cfg)) continue;
     n++;
@@ -198,7 +199,7 @@ test('whatever the settings, the best choices score 100 and are always allowed',
 });
 
 test('no formula needed: a student who only picks the best row of the table does well', () => {
-  for (const type of SOLO_GAMES) {
+  for (const type of PLAIN) {
     const scores = seeds.slice(0, 20).map((seed) => playAll(type, { rounds: 8 }, seed, (i) => {
       const c = soloConfig(type, withCosts({ rounds: 8 }, i));
       const rows = roundTable(type, type === 'monopoly' ? { ...c, demand_a: i.demand_a, demand_b: i.demand_b } : { ...c, market_price: i.market_price });
@@ -221,7 +222,7 @@ test('no assignment screen text uses a formula', () => {
 });
 
 test('an unfinished attempt: rounds not played earn 0; completion grading counts rounds', () => {
-  for (const type of SOLO_GAMES) {
+  for (const type of PLAIN) {
     const seed = seeds[1];
     let { state, round_no, info } = startSolo(type, { rounds: 4 }, seed);
     const plan = soloPlan(type, { rounds: 4 }, seed);
@@ -261,7 +262,7 @@ test('the same seed and decisions give the same attempt again; bad decisions are
 });
 
 test('hints name the mistake without the answer; explanations give the reason', () => {
-  for (const type of SOLO_GAMES) {
+  for (const type of PLAIN) {
     const { log } = playAll(type, { rounds: 8 }, seeds[3], (i) => ({ price: (i.market_price ?? 14) + 0, quantity: 12 }));
     for (const x of log) {
       assert.ok(!/\d/.test(x.hint.replace(`the ${x.result.sold} `, '')), x.hint);
@@ -298,4 +299,144 @@ test('computer players: every game type can be played out from a seed, the same 
     assert.deepEqual(a, run(), `${type} replays`);
   }
   assert.ok(DEFAULTS.monopoly);
+});
+
+// ---------------------------------------------------------------------------
+// Computer rivals: oligopoly and monopolistic competition
+
+const RIVALS = ['oligopoly', 'monopolistic'];
+/** Plays a whole attempt. pick({ info, c, r, rng, state }) → decision */
+function playRivals(type, cfg, seed, pick, practice = false) {
+  const rng = makeRng(seed ^ 99);
+  let { state, round_no: r, info } = startSolo(type, cfg, seed, { practice });
+  const log = [];
+  for (;;) {
+    const x = playSolo(type, cfg, seed, state, r, pick({ info, c: soloConfig(type, withCosts(cfg, info)), r, rng, state }));
+    log.push({ ...x, info });
+    if (x.finished) return { log, score: x.score.score, profit: x.score.profit, state: x.state };
+    ({ state, round_no: r, info } = x);
+  }
+}
+const tableBest = (type, info, c, spend) => roundTable(type, c, info, spend).reduce((a, r) => (r.revenue - r.total_cost > a.revenue - a.total_cost ? r : a));
+const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+const average = (type, pick, n = 10) => mean(scenarioSeeds(type, { rounds: 8 }, 21).slice(0, n).map((s) => playRivals(type, { rounds: 8 }, s, pick).score));
+
+test('rivals: a table reader does well, a careless student does badly, closing every round earns 0', () => {
+  for (const type of RIVALS) {
+    const reader = average(type, ({ info, c, r }) => { const b = type === 'monopolistic' && r < 8 ? 100 : 0; const x = tableBest(type, info, c, b); return { price: x.price, quantity: x.q, branding: b }; });
+    const careless = average(type, ({ rng }) => ({ price: Math.round(600 + 1200 * rng()) / 100, quantity: Math.round(30 + 60 * rng()), branding: Math.round(60 * rng()) }));
+    const random = average(type, ({ rng, c }) => ({ price: Math.round(100 * (1 + rng() * (c.max_price - 1))) / 100, quantity: Math.round(200 * rng()), branding: Math.round(200 * rng()) }));
+    assert.ok(reader >= 90, `${type} reader ${reader}`);
+    assert.ok(careless <= 60, `${type} careless ${careless}`);
+    assert.ok(random <= 40, `${type} random ${random}`);
+    assert.equal(average(type, () => ({ participate: false })), 0);
+  }
+});
+
+test('oligopoly: one good price cannot simply be repeated', () => {
+  const reader = average('oligopoly', ({ info, c }) => { const x = tableBest('oligopoly', info, c, 0); return { price: x.price }; });
+  for (const price of [10.5, 11.5, 12.5]) assert.ok(average('oligopoly', () => ({ price })) <= reader - 7, String(price));
+});
+
+test('monopolistic competition: following the reference plan scores about 100; ignoring branding costs a lot', () => {
+  const plan = ({ info, c, r, state }) => { const { spend, stop } = state.plan.reference; const b = r <= 8 - stop ? spend : 0;
+    let best = null; for (let p = 5; p < 25; p = Math.round((p + 0.05) * 100) / 100) { const q = customersAt('monopolistic', c, info, p, b); const v = p * q - (c.mc_intercept * q + (c.mc_slope / 2) * q * q); if (!best || v > best.v) best = { v, p, q }; }
+    return { price: best.p, quantity: best.q, branding: b }; };
+  assert.ok(average('monopolistic', plan) >= 97);
+  const none = average('monopolistic', ({ info, c }) => { const x = tableBest('monopolistic', info, c, 0); return { price: x.price, quantity: x.q, branding: 0 }; });
+  assert.ok(none < 70 && none > 30, String(none));
+  // The assignment defaults leave a real choice: the plan neither skips branding nor always spends the maximum
+  const refs = scenarioSeeds('monopolistic', { rounds: 8 }, 21).map((s) => soloPlan('monopolistic', { rounds: 8 }, s).reference);
+  assert.ok(refs.every((x) => x.spend > 0 && x.stop >= 1), JSON.stringify(refs.map((x) => [x.spend, x.stop])));
+  assert.ok(refs.some((x) => x.spend < 200));
+});
+
+test('oligopoly: no price beats the best one against what the rivals did', () => {
+  for (const seed of scenarioSeeds('oligopoly', { rounds: 4 }, 3).slice(0, 4)) {
+    let { state, round_no: r } = startSolo('oligopoly', { rounds: 4 }, seed);
+    while (r) {
+      const tries = [6, 9, 10.5, 11, 11.37, 12, 13.2, 15].map((price) => playSolo('oligopoly', { rounds: 4 }, seed, state, r, { price }));
+      const rivals = JSON.stringify(tries[0].result.rivals);
+      for (const x of tries) {
+        assert.equal(JSON.stringify(x.result.rivals), rivals, 'rivals choose at the same time: they cannot react to this round');
+        assert.ok(x.result.profit <= x.review.best.profit + 0.005);
+      }
+      const b = tries[0].review.best;
+      const again = playSolo('oligopoly', { rounds: 4 }, seed, state, r, { price: b.price });
+      assert.ok(Math.abs(again.result.profit - b.profit) < 0.01); assert.equal(again.review.points, 100);
+      ({ state, round_no: r } = again);
+    }
+  }
+});
+
+test('rivals: the same seed replays the same game; the student never receives anything hidden', () => {
+  for (const type of RIVALS) {
+    const cfg = { rounds: 4 }, seed = scenarioSeeds(type, cfg, 8)[0];
+    const pick = ({ r }) => ({ price: 10 + r / 2, quantity: 50, branding: 40 });
+    const a = playRivals(type, cfg, seed, pick, true), b = playRivals(type, cfg, seed, pick, true);
+    assert.deepEqual(a, b);
+    for (const { info } of a.log) {
+      assert.deepEqual(Object.keys(info).sort(), ['buyers', 'fixed_cost', 'material_price', ...(type === 'monopolistic' ? ['my_brand'] : []), 'practice', 'rivals', 'round_no', 'sensitivity', 'wage'].sort());
+      for (const r of info.rivals) assert.deepEqual(Object.keys(r).sort(), type === 'monopolistic' ? ['brand', 'name', 'price'] : ['name', 'price']);
+    }
+    // What the student sees next is what the rivals just did
+    assert.deepEqual(a.log[2].info.rivals.map((r) => r.price), a.log[1].result.rivals.map((r) => r.price));
+    // Practice leaves no trace: round 1 opens like an attempt without practice
+    assert.deepEqual(a.log[1].info.rivals, startSolo(type, cfg, seed).info.rivals);
+  }
+});
+
+test('rivals: the table is right when rivals do keep their prices, and buyers change between rounds', () => {
+  for (const type of RIVALS) {
+    const cfg = { rounds: 6 }, seed = scenarioSeeds(type, cfg, 2)[1];
+    const { log } = playRivals(type, cfg, seed, () => ({ price: 11, quantity: 100, branding: 50 }));
+    for (const x of log) {
+      const c = soloConfig(type, withCosts(cfg, x.info));
+      const actual = { ...x.info, rivals: x.info.rivals.map((r, i) => ({ ...r, price: x.result.rivals[i].price, ...(type === 'monopolistic' ? { brand: x.state.engine.brand[`r${i}`] } : {}) })) };
+      assert.equal(customersAt(type, c, actual, 11, 50), type === 'monopolistic' ? x.result.demand : x.result.sold);
+    }
+    assert.ok(new Set(log.map((x) => x.info.buyers)).size >= 3);
+    for (let k = 1; k < log.length; k++) assert.notEqual(log[k].info.buyers, log[k - 1].info.buyers);
+  }
+});
+
+test('rivals: extreme settings are refused with a reason, or stay gradable', () => {
+  let played = 0, refused = 0;
+  const tries = { buyers_per_firm: [20, 60, 300], price_sensitivity: [0.15, 0.8, 1.5], outside_weight: [0, 1], buyers_change: [0, 60], sensitivity_change: [0, 40], fixed_cost: [0, 400], wage: [4, 40], max_price: [10, 100], demand_noise: [0.5], appeal: [1, 6],
+    brand_decay: [0, 0.95], brand_appeal: [0, 1], brand_loyalty: [0, 0.9], max_branding: [0, 500] };
+  for (const type of RIVALS) for (const [k, vs] of Object.entries(tries)) for (const v of vs) {
+    if (!(k in normalizeConfig(type, {}))) continue;
+    const cfg = { rounds: 3, [k]: v };
+    const problem = soloProblem(type, cfg);
+    if (problem) { refused++; assert.ok(problem.length > 20); continue; }
+    played++;
+    const seed = scenarioSeeds(type, cfg, 4)[0];
+    const good = playRivals(type, cfg, seed, ({ info, c, r }) => { const b = type === 'monopolistic' && r < 3 ? Math.min(100, c.max_branding) : 0; const x = tableBest(type, info, c, b); return { price: x.price, quantity: x.q, branding: b }; });
+    assert.ok(good.score >= 30 && good.score <= 100, `${type} ${k}=${v}: ${good.score}`);
+    assert.equal(playRivals(type, cfg, seed, () => ({ participate: false })).score, 0, `${type} ${k}=${v}`);
+  }
+  assert.ok(played >= 25 && refused >= 2, `${played} played, ${refused} refused`);
+});
+
+test('rivals: live games keep their own settings; assignments get milder branding and no random shocks', () => {
+  assert.equal(normalizeConfig('monopolistic', {}).brand_appeal, 0.6);
+  assert.equal(normalizeConfig('monopolistic', { pace: 'self' }).brand_appeal, 0.3);
+  assert.equal(normalizeConfig('monopolistic', { pace: 'self', brand_appeal: 0.5 }).brand_appeal, 0.5);
+  assert.equal(normalizeConfig('oligopoly', {}).demand_noise, 0.1);
+  assert.equal(normalizeConfig('oligopoly', {}).team_mode, 'teams');
+  assert.equal(normalizeConfig('oligopoly', { pace: 'self', demand_noise: 0.4 }).demand_noise, 0);
+  assert.equal(normalizeConfig('oligopoly', { pace: 'self' }).team_mode, 'individual');
+});
+
+test('every table has its equation as a footnote, and the monopoly one is right', () => {
+  const c = soloConfig('monopoly', {});
+  assert.match(equationNote('monopoly', { ...c, demand_a: 110, demand_b: 5.5 }), /^Q = 110 − 5.5 × P/);
+  assert.match(equationNote('competitive', soloConfig('competitive', {})), /^marginal cost = \$2.00 \+ \$0.1 × Q/);
+  assert.equal(equationNote('competitive', soloConfig('competitive', { difficulty: 'hard' })), '', 'hard mode leaves costs to the student');
+  // The rivals' equation gives the same customers as the table
+  const { info } = startSolo('oligopoly', {}, scenarioSeeds('oligopoly', {}, 1)[0]);
+  const co = soloConfig('oligopoly', withCosts({}, info)), text = equationNote('oligopoly', co, info);
+  const [, buyers, others, a, l] = /customers = (\d+) × w ÷ \(w \+ ([\d.]+)\), where w = e\^\(([\d.]+) − ([\d.]+) × your price\)/.exec(text).map(Number);
+  const w = Math.exp(a - l * 11);
+  assert.ok(Math.abs((buyers * w) / (w + others) - customersAt('oligopoly', co, info, 11)) < 2, text);
 });

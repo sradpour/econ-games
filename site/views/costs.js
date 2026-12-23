@@ -1,6 +1,7 @@
 // Costs and the supply curve: a five-step worksheet that ends in a supply schedule.
 // Step order follows the classic cost worksheet: sort the bills → marginal product → FC/VC/TC → averages and MC → supply.
 // Live: a team shares one worksheet in class. Self-paced: individuals submit to be scored. Every table copies into Excel.
+import { classAverageLine } from './reflection.js';
 import { html, raw, store, on, rerender, toast, announce, confirmed, money, num } from '../lib/dom.js';
 import { costsModel, scoreSchedule, attemptLimit } from '../lib/engine.js';
 import { costBills, CLOSE_CHOICES, FV_CHOICES } from '../lib/games.js';
@@ -457,7 +458,7 @@ export function costsFinal(g, c) {
     <div class="final-score">
       ${myRow ? html`<div class="place"><span class="place-n">${myRow.rank}</span><span class="place-of">of ${f.leaderboard.length}</span></div>` : ''}
       <div><p class="muted">${selfPaced(c) && r?.attempt > 1 ? 'Your best score' : 'Your score'}</p><p class="score">${grade !== null ? `${num(grade, 1)}%` : '–'}</p>
-      ${r ? html`<p class="small muted">${r.auto ? 'Scored from your saved worksheet (not submitted). ' : ''}${r.attempt > 1 ? `Last submission (${r.attempt}): ${num(r.score, 1)}%, ` : ''}${r.right} of ${r.per.length} prices exactly right${r.lost > 0.005 ? ` · ${money(r.lost)} of profit missed in total` : ''}</p>` : ''}</div>
+      ${r ? html`<p class="small muted">${r.auto ? 'Scored from your saved worksheet (not submitted). ' : ''}${r.attempt > 1 ? `Last submission (${r.attempt}): ${num(r.score, 1)}%, ` : ''}${r.right} of ${r.per.length} prices exactly right${r.lost > 0.005 ? ` · ${money(r.lost)} of profit missed in total` : ''}</p>` : ''}${classAverageLine(g)}</div>
     </div>
     ${r ? html`<section class="card"><h2>Your supply schedule vs the best</h2>
       ${pub ? scheduleChart(c, r.per.map((x) => ({ price: x.price, q: x.q })), pub.correct, pub.class_average_q) : ''}

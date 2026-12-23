@@ -25,7 +25,7 @@ Free, self-hosted classroom games for teaching introductory microeconomics.
 
 ## Assignment mode (online, any time before a due date)
 
-Four games can run as an **assignment** instead of live in class: monopoly, perfect competition, the costs game and the strategy tournament. Choose it under "How it runs" when you create the game. Live play is unchanged and stays the default.
+Six games can run as an **assignment** instead of live in class: monopoly, perfect competition, oligopoly, monopolistic competition, the costs game and the strategy tournament. Choose it under "How it runs" when you create the game. Live play is unchanged and stays the default.
 
 An assignment opens as soon as you create it. Each student works alone, at their own pace, with no timer, and can leave and come back on any device.
 
@@ -34,23 +34,36 @@ An assignment opens as soon as you create it. Each student works alone, at their
 | How it runs | Live in class, or assignment | Live |
 | Due date | Any time, or none | On, one week ahead, 11:59 PM (assignments); off (live tournaments) |
 | Attempts | One, a set number, or unlimited; the best score counts | A set number: 3 (costs game: unlimited) |
-| Rounds (monopoly, perfect competition) | 3 to 30 scored rounds | 8 |
+| Rounds (the four market games) | 3 to 30 scored rounds | 8 |
 | Different scenarios | 1 to 50; 1 = the same numbers for everyone | 20 |
 | Costs differ between scenarios by up to | 0 to 50% | 20% |
 | Practice round first, not scored | On or off; it comes before the first attempt only | On |
 | Grade by | Performance or completion | Performance (tournament: completion) |
 | Demand changes between rounds (monopoly) | Intercept and slope, up to ± a percentage | ±25% and ±20% |
+| Buyers and price sensitivity change between rounds (oligopoly, monopolistic competition) | Up to ± a percentage each | ±25% and ±25% |
+| Brand effect on appeal and on price sensitivity (monopolistic competition) | Any | 0.3 and 0.2 (live games: 0.6 and 0.5) |
+| Questions after the game | One to three, with an optional minimum number of words | Off |
 | Bonus points for first place (tournament) | 0 to 100, in its own column | 0 |
 | 8 computer strategies (tournament) | On or off | On for assignments |
 
 **How scores work (0 to 100)**
 - *Monopoly:* total profit in the scored rounds ÷ the best possible total × 100. The best possible is found by checking every whole-number quantity at the highest price that sells it, and sitting out. Settings whose best total is not above zero are refused.
 - *Perfect competition:* the average of the round scores. A round scores 100 for the best possible profit and 0 for the profit from sitting out. Every attempt has at least one price so low that sitting out is best; there, sitting out scores 100, and producing loses points by the extra loss as a share of the avoidable fixed cost.
+- *Oligopoly:* the average of the round scores. A round scores 100 for the best profit available against what the rivals did that round, and 0 for the profit from sitting out.
+- *Monopolistic competition:* branding pays off in later rounds, so the whole game is compared with a reference plan, played against the same rivals: spend the same on branding each round, stop some rounds before the end, and set the price and output that would be best if rivals kept last round's prices. The best such plan scores 100 and sitting out all game scores 0. Scores are capped at 100.
 - *Completion:* the share of scored rounds played (tournament: 100 for a submitted strategy that runs).
 - Rounds not played earn 0. A student with no finished attempt at the due time gets the unfinished one as it stands, marked "incomplete".
 - In grade files, blank means never started and 0 means started but earned nothing.
 
 **Scenarios.** Each assignment has a set of scenarios (20 by default, 1 to 50). A scenario has its own wage, raw material price and fixed cost (within ±20% of your numbers by default) and its own demand curves or market prices, so the best answers differ. Each student goes through the set in an order of their own, one scenario per attempt, and meets no scenario twice before seeing them all. Two classmates will sometimes have the same one. After each attempt students see the best answers with the reasons, and can try again with new numbers. Set the number of scenarios to 1 to give everyone the same numbers. The set comes from the assignment's secret seed, so nothing needs to be prepared by hand.
+
+**Tables, not formulas.** Each round opens with a table to decide from: what each quantity or price would bring in and cost. The equation behind it is a footnote. In hard mode the table leaves out costs.
+
+**Computer rivals.** Oligopoly has 5 and monopolistic competition has 9, always labeled as computer players. They are the same ones as in the demos, share the student's costs, and choose at the same time as the student. Students see last round's prices (and brand strength), never what a rival will do next. The number of buyers and how much they care about price change every round, so one good price cannot simply be repeated. Simulated students score, on average: table readers 95 to 98, "match the rivals" 91 in oligopoly and 53 in monopolistic competition, careless ones 10 to 40.
+
+**After an attempt.** Students see each choice beside the best one, with the reason. Oligopoly also shows the Nash price and the price that would earn all firms the most; monopolistic competition shows the reference plan. The class average appears once the class due date has passed and the student is done, and only if at least 5 students finished. The instructor sees it any time.
+
+**Questions after the game.** Turn on "Ask questions after the game" to add one to three questions; suggested ones are filled in and can be changed. Students answer after finishing the game once. Drafts save as they type, and submitted answers can be replaced until the due date. The game's page lists all answers with a box for points. Answers and points are in the grade download, points have their own column in the class gradebook, and neither ever changes the score.
 
 **Extensions.** On the game's page, "Manage" next to a student gives them a later due date, extra attempts, or both. Closing the assignment for the class leaves that student open. If everything has already closed, it opens again for that student only. "Close it for everyone" also ends the extensions. An assignment is fully closed (and the costs answer key appears) only when the last extension is over.
 
@@ -114,6 +127,7 @@ Deploy in this order: migrations, edge functions (`engine`, `assignment`), then 
 ## Files
 
 - `site/` – the website (no build step). `app.js` routes; `views/` holds screens; `lib/engine.js` is shared game logic; `lib/pd.js` and `worker/strategy-worker.js` run strategies in a sandbox.
+- `site/lib/rivals.js` – computer rivals in assignments: the market outlook behind the table, best answers and the reference plan (same file in `supabase/functions/_shared/`). `views/reflection.js` – questions after an assignment.
 - `site/lib/solo.js` – assignment rules: sequences, best answers, scores and hints. `lib/bots.js` – the computer players, used by demo mode. `views/solo.js` – the student's assignment pages.
 - `supabase/migrations/` – database schema, security rules and server functions.
 - `supabase/functions/engine` – round resolution; `_shared/engine.js` is the pure game engine.

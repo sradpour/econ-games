@@ -2,8 +2,10 @@
 // The server plays the rounds; this file only shows what it sends back.
 import { html, store, setState, on, announce, money, num } from '../lib/dom.js';
 import { playAssignment } from '../lib/api.js';
-import { GAME_LABELS, GAME_INFO, roundTable } from '../lib/games.js';
-import { attemptLimit } from '../lib/engine.js';
+import { GAME_LABELS, GAME_INFO, roundTable, brandTable, equationNote, customersAt, rivalsAverage } from '../lib/games.js';
+import { attemptLimit, reflectionQuestions } from '../lib/engine.js';
+import { hasRivals, rivalCount, roundConfig } from '../lib/rivals.js';
+import { reflectionReminder, classAverageLine, questionsLeft } from './reflection.js';
 import { explainBest, soloConfig, withCosts } from '../lib/solo.js';
 import { fmtDue } from '../lib/due.js';
 import { soloDemoAct } from '../lib/demo.js';
@@ -29,9 +31,12 @@ export function assignmentFacts(g, c) {
   const limit = g.session.attempt_limit !== undefined ? g.session.attempt_limit : attemptLimit(c);
   const solo = !!g.solo;
   const many = c.product_plural;
+  const questions = reflectionQuestions(c).length;
   const goal = {
     monopoly: `Earn as much profit as you can over ${c.rounds} rounds. You are the only seller. What buyers want changes every round.`,
     competitive: `Earn as much profit as you can over ${c.rounds} rounds. The market price changes every round. You decide how many ${many} to make, or whether to open at all.`,
+    oligopoly: `Earn as much profit as you can over ${c.rounds} rounds. You compete on price with ${rivalCount('oligopoly')} computer players. The number of buyers changes every round.`,
+    monopolistic: `Earn as much profit as you can over ${c.rounds} rounds. You compete with ${rivalCount('monopolistic')} computer players on price and on brand. The number of buyers changes every round.`,
     costs: 'Work out how much a firm should make at each price.',
     pd_tournament: 'Write a strategy that earns as many points as it can against the other strategies.',
   }[t];
@@ -41,15 +46,19 @@ export function assignmentFacts(g, c) {
       : 'By the points your strategy earns in the tournament.')
     : c.grade_by === 'completion' ? 'For finishing. Playing every scored round earns 100. Rounds you do not play earn 0.'
     : t === 'monopoly' ? 'Your score is your total profit as a share of the best possible total. It goes from 0 to 100. Rounds you do not play earn 0.'
+    : t === 'monopolistic' ? 'Your total profit is compared with the total from a strong plan played against the same rivals. Matching or beating it earns 100. Staying closed all game earns 0. Rounds you do not play earn 0.'
+    : t === 'oligopoly' ? 'Each round is scored from 0 to 100 by how close your profit is to the best possible against what your rivals did that round. Your score is the average. Rounds you do not play earn 0.'
     : 'Each round is scored from 0 to 100 by how close your profit is to the best possible. Your score is the average. Rounds you do not play earn 0.';
-  const time = solo ? `About ${5 + 2 * c.rounds} minutes. There is no time limit, and you can take breaks.` : t === 'costs' ? 'About 45 minutes. There is no time limit, and you can take breaks.' : 'About 30 minutes. There is no time limit, and you can take breaks.';
+  const time = solo ? `About ${5 + (t === 'monopolistic' ? 3 : 2) * c.rounds} minutes. There is no time limit, and you can take breaks.` : t === 'costs' ? 'About 45 minutes. There is no time limit, and you can take breaks.' : 'About 30 minutes. There is no time limit, and you can take breaks.';
   const rows = [
     ['Goal', goal],
     ['How it is graded', graded],
     ['Time', time],
     ...(t === 'pd_tournament' ? [] : [['Attempts', limit === null ? 'As many as you like. Your best score counts.' : limit === 1 ? 'One.' : `Up to ${limit}. Your best score counts.`]]),
     ...(solo ? [[c.scenarios > 1 ? 'Your numbers' : 'Answers', `${c.scenarios > 1 ? `Most classmates have different numbers from yours. ${newNumbers(g, c)} ` : ''}You see the best answers after each attempt.`]] : []),
+    ...(solo && hasRivals(t) ? [['Your rivals', 'Computer players, not classmates.']] : []),
     ...(solo && c.practice ? [['Practice', 'You start with one practice round. It is not scored.']] : []),
+    ...(questions ? [['After the game', `Your instructor asks ${questions === 1 ? 'one question' : `${['', '', 'two', 'three'][questions]} questions`} to answer in writing.`]] : []),
     ['Due', g.session.closes_at ? `${fmtDue(g.session.closes_at)}${g.session.extended ? ' (your extension)' : ''}` : 'No due date.'],
     ['Saving', solo ? 'Your work is saved after each round. You can leave and come back on any device.' : 'Your work is saved as you go. You can leave and come back on any device.'],
   ];
@@ -66,7 +75,7 @@ function costLine(g, c, info) {
   const rent = info.fixed_cost * (1 - c.avoidable_share);
   return html`<p class="cost-line">Your costs in this attempt: labor <strong>${money(info.wage, 2)}</strong> an hour, ${c.material_name} <strong>${money(info.material_price, 2)}</strong> per ${c.material_unit}, rent <strong>${money(rent, 2)}</strong>, equipment and utilities <strong>${money(info.fixed_cost - rent, 2)}</strong> a round.</p>`;
 }
-const newNumbers = (g, c) => (c.scenarios > 1 ? `Each attempt has new numbers: ${costsVary(c) ? 'your costs and ' : ''}${g.session.game_type === 'monopoly' ? 'what buyers want' : 'the market prices'}.` : 'Each attempt has the same numbers.');
+const newNumbers = (g, c) => (c.scenarios > 1 ? `Each attempt has new numbers: ${costsVary(c) ? 'your costs and ' : ''}${{ monopoly: 'what buyers want', competitive: 'the market prices' }[g.session.game_type] || 'your rivals'}.` : 'Each attempt has the same numbers.');
 
 // ---------------------------------------------------------------------------
 // The page
@@ -90,9 +99,10 @@ export function renderSolo(g, c) {
   return html`${kicker}<h1>${g.session.title}: ${last.status === 'submitted' ? 'finished' : 'closed'}</h1>
     <div class="final-score"><div><p class="muted">${done.length > 1 ? 'Your best score' : 'Your score'}</p>
       <p class="score">${num(best.score, 1)}%</p>
-      <p class="small">Total profit: <strong>${money(best.profit, 2)}</strong>${best.status === 'incomplete' ? html` · <strong>Incomplete</strong>: you played ${best.played} of ${c.rounds} rounds before the due date. The rest earned 0.` : ''}</p></div></div>
+      <p class="small">Total profit: <strong>${money(best.profit, 2)}</strong>${best.status === 'incomplete' ? html` · <strong>Incomplete</strong>: you played ${best.played} of ${c.rounds} rounds before the due date. The rest earned 0.` : ''}</p>${classAverageLine(g)}</div></div>
+    ${reflectionReminder(g)}
     ${sl.can_start ? html`<p>${sl.limit === null ? 'You can try again as often as you like.' : `You have ${sl.limit - sl.used} more ${sl.limit - sl.used === 1 ? 'attempt' : 'attempts'}.`} Your best score counts. ${newNumbers(g, c)}</p>${startBtn}`
-      : sl.open ? html`<p>You have used ${sl.limit === 1 ? 'your attempt' : `all ${sl.limit} attempts`}. This assignment is submitted. There is nothing else to do.</p>` : html`<p>This assignment is closed.</p>`}
+      : sl.open ? html`<p>You have used ${sl.limit === 1 ? 'your attempt' : `all ${sl.limit} attempts`}. This assignment is submitted.${questionsLeft(g) ? '' : ' There is nothing else to do.'}</p>` : html`<p>This assignment is closed.</p>`}
     ${done.slice().reverse().map((x) => review(g, c, x, done.length > 1, x === last))}`;
 }
 
@@ -102,10 +112,13 @@ function playing(g, c, a) {
   // The market screens of the live game, given this attempt's round.
   const info = a.info;
   const c0 = attemptConfig(g, c, info);
-  const c1 = s.game_type === 'monopoly' ? { ...c0, demand_a: info.demand_a, demand_b: info.demand_b } : c0;
+  const t = s.game_type, rivals = hasRivals(t);
+  const c1 = t === 'monopoly' ? { ...c0, demand_a: info.demand_a, demand_b: info.demand_b } : rivals ? roundConfig(t, c0, info) : { ...c0, market_price: info.market_price };
+  const spend = t === 'monopolistic' ? Math.min(c0.max_branding, Math.max(0, Number(store.ui.preview?.branding) || 0)) : 0;
   const results = a.rounds.map((r) => ({ ...r.result, round_no: r.round_no }));
   const g1 = { ...g, soloRound: n, assignment: info, results, public: [],
-    session: { ...s, status: 'running', stage: 'decide', round_no: n }, me: { ...g.me, required: true, is_captain: true, decision: null } };
+    session: { ...s, status: 'running', stage: 'decide', round_no: n }, me: { ...g.me, required: true, is_captain: true, decision: null },
+    ...(rivals ? { predict: (price, b = 0) => customersAt(t, c0, info, price, b) } : {}) };
   const moved = store.ui.soloMoved;
   return html`${s.title.startsWith(GAME_LABELS[s.game_type]) ? '' : html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>`}
     <h1>${s.title}: ${roundName(n, c)}</h1>
@@ -114,10 +127,11 @@ function playing(g, c, a) {
     ${moved ? html`<p class="note">${moved}</p>` : ''}
     <div class="live-grid">
       <div class="col-main">
-        <section class="decide card"><h2>${n === 0 ? 'Practice: ' : ''}Set your price and quantity</h2>
+        <section class="decide card"><h2>${n === 0 ? 'Practice: ' : ''}Set your ${{ oligopoly: 'price', monopolistic: 'price, quantity and branding' }[t] || 'price and quantity'}</h2>
           ${costLine(g, c, info)}
-          ${decisionTable(s.game_type, s.game_type === 'monopoly' ? c1 : { ...c1, market_price: info.market_price })}
-          ${decisionPanel(g1, c1)}</section>
+          ${rivals ? rivalTables(t, c0, info, spend) : decisionTable(t, c1)}
+          ${decisionPanel(g1, t === 'competitive' ? c0 : c1)}
+          ${t === 'monopolistic' ? brandingTable(c0, info) : ''}</section>
       </div>
       <div class="col-side">${results.length ? html`${lastResult(g1, c1)}${roundsSoFar(g, c, a)}` : ''}</div>
     </div>
@@ -133,36 +147,98 @@ function decisionTable(t, c) {
       ${costs ? `The last ${mono ? 'two columns compare what' : 'column shows what'} one more ${one} ${mono ? 'adds to your revenue and' : ''} ${mono ? 'to your costs' : 'would cost you'}.` : 'Work out your costs with the worksheet below.'} You can choose numbers between the rows.</p>
     <div class="scroll"><table class="mini decide-table"><caption class="sr">This round: what each number of ${c.product_plural} would bring in${costs ? ' and cost' : ''}</caption>
       <thead><tr><th scope="col">${units}</th>${mono ? html`<th scope="col">Highest price that sells them</th>` : ''}<th scope="col">Revenue</th>${costs ? html`<th scope="col">Total cost</th>${mono ? html`<th scope="col">Marginal revenue</th>` : ''}<th scope="col">Marginal cost</th>` : ''}</tr></thead>
-      <tbody>${rows.map((r) => html`<tr><th scope="row">${r.q}</th>${mono ? html`<td>${money(r.price, 2)}</td>` : ''}<td>${money(r.revenue, 0)}</td>${costs ? html`<td>${money(r.total_cost, 0)}</td>${mono ? html`<td>${money(r.marginal_revenue, 2)}</td>` : ''}<td>${money(r.marginal_cost, 2)}</td>` : ''}</tr>`)}</tbody></table></div>`;
+      <tbody>${rows.map((r) => html`<tr><th scope="row">${r.q}</th>${mono ? html`<td>${money(r.price, 2)}</td>` : ''}<td>${money(r.revenue, 0)}</td>${costs ? html`<td>${money(r.total_cost, 0)}</td>${mono ? html`<td>${money(r.marginal_revenue, 2)}</td>` : ''}<td>${money(r.marginal_cost, 2)}</td>` : ''}</tr>`)}</tbody></table></div>
+    ${footnote(t, c)}`;
+}
+// The formula behind the table, for those who want it. Nobody needs it to play.
+const footnote = (t, c, info, spend) => { const text = equationNote(t, c, info, spend); return text ? html`<p class="footnote">As an equation: ${text}</p>` : ''; };
+
+// Computer rivals: what they charged last round, and how many customers each price would bring if they did it again.
+function rivalTables(t, c, info, spend) {
+  const brand = t === 'monopolistic', many = c.product_plural, avg = rivalsAverage(info);
+  const prices = info.rivals.map((r) => r.price);
+  const rows = roundTable(t, c, info, spend), hard = rows[0].total_cost === undefined;
+  return html`<h3 class="h4">This round</h3>
+    <p class="small"><strong>${num(info.buyers)} buyers</strong> are in the market. ${info.sensitivity > c.price_sensitivity ? html`They care <strong>more about price</strong> than usual.` : info.sensitivity < c.price_sensitivity ? html`They care <strong>less about price</strong> than usual.` : 'They care about price as much as usual.'}${brand ? html` Your brand strength is <strong>${num(info.my_brand)}</strong>.` : ''} Your ${info.rivals.length} computer rivals last charged <strong>${money(avg, 2)}</strong> on average (from ${money(Math.min(...prices), 2)} to ${money(Math.max(...prices), 2)}).</p>
+    <details class="rivals"><summary>See each rival</summary><div class="scroll"><table class="mini decide-table"><caption class="sr">Your computer rivals last round</caption>
+      <thead><tr><th scope="col">Rival</th><th scope="col">Last price</th>${brand ? html`<th scope="col">Brand strength</th>` : ''}</tr></thead>
+      <tbody>${info.rivals.map((r) => html`<tr><th scope="row">${r.name}</th><td>${money(r.price, 2)}</td>${brand ? html`<td>${num(r.brand)}</td>` : ''}</tr>`)}</tbody></table></div></details>
+    <p class="small">The table shows what each price would bring <strong>if your rivals charge the same as last round</strong>${brand ? html` and you spend <strong>${money(spend)}</strong> on branding this round` : ''}. They choose at the same time as you, so expect small surprises. ${hard ? 'Work out your costs with the worksheet below.' : 'Profit is revenue minus total cost.'}</p>
+    <div class="scroll"><table class="mini decide-table"><caption class="sr">This round: customers, revenue${hard ? ' and labor' : ' and cost'} at different prices</caption>
+      <thead><tr><th scope="col">Your price</th><th scope="col">Customers</th><th scope="col">Revenue</th><th scope="col">${hard ? 'Labor hours needed' : `Total cost${brand ? ', with branding' : ''}`}</th></tr></thead>
+      <tbody>${rows.map((r) => html`<tr><th scope="row">${money(r.price, 2)}</th><td>${num(r.q)}</td><td>${money(r.revenue)}</td><td>${hard ? num(r.hours, 1) : money(r.total_cost)}</td></tr>`)}</tbody></table></div>
+    ${footnote(t, c, info, spend)}`;
+}
+// Monopolistic competition: customers at the typed price (or the rivals' average) for different branding budgets
+function brandingTable(c, info) {
+  const at = Number(store.ui.preview?.price) > 0 ? Number(store.ui.preview.price) : Math.round(100 * rivalsAverage(info)) / 100;
+  return html`<h3 class="h4">What branding would do</h3>
+      <p class="small">Customers this round at a price of <strong>${money(at, 2)}</strong>. About ${Math.round(100 * c.brand_decay)}% of your brand strength carries over to the next round.</p>
+      <div class="scroll"><table class="mini decide-table"><caption class="sr">What different branding budgets would do this round</caption>
+        <thead><tr><th scope="col">Spend on branding</th><th scope="col">Customers</th><th scope="col">Brand strength after</th></tr></thead>
+        <tbody>${brandTable(c, info, at).map((r) => html`<tr><th scope="row">${money(r.spend)}</th><td>${num(r.q)}</td><td>${num(r.brand)}</td></tr>`)}</tbody></table></div>`;
 }
 
-// Past rounds: the market price, or how many buyers wanted one at the price the student chose
-const marketCell = (t, info, r) => (t !== 'monopoly' ? money(info.market_price, 2) : r.participated ? num(Math.floor(Math.max(0, info.demand_a - info.demand_b * r.price) + 1e-6)) : '–');
-const marketHead = (t) => (t === 'monopoly' ? 'Buyers wanted' : 'Market price');
+// Past rounds: what the market was like, by game
+const avgOf = (list) => { const p = (list || []).map((x) => x.price).filter((x) => x !== null); return p.length ? p.reduce((a, b) => a + b, 0) / p.length : null; };
+const CONTEXT = {
+  // How many buyers wanted one at the price the student chose
+  monopoly: [['Buyers wanted', (info, r) => (r.participated ? num(Math.floor(Math.max(0, info.demand_a - info.demand_b * r.price) + 1e-6)) : '–')]],
+  competitive: [['Market price', (info) => money(info.market_price, 2)]],
+  oligopoly: [['Buyers', (info) => num(info.buyers)], ['Rivals charged', (_i, r) => money(avgOf(r.rivals), 2)]],
+  monopolistic: [['Buyers', (info) => num(info.buyers)], ['Rivals charged', (_i, r) => money(avgOf(r.rivals), 2)]],
+};
 const nm = (n) => (n === 0 ? 'Practice' : n);
 
 function roundsSoFar(g, c, a) {
-  const t = g.session.game_type;
+  const t = g.session.game_type, made = t !== 'oligopoly', brand = t === 'monopolistic';
+  const ctx = CONTEXT[t].filter(([h]) => h !== 'Buyers'); // the full table comes after the attempt
   return html`<details class="card history" open><summary>Your rounds so far</summary><div class="scroll"><table class="mini"><caption class="sr">Your rounds so far</caption>
-    <thead><tr><th scope="col">Round</th><th scope="col">${marketHead(t)}</th><th scope="col">Your price</th><th scope="col">Made</th><th scope="col">Sold</th><th scope="col">Profit</th></tr></thead>
-    <tbody>${a.rounds.slice().reverse().map(({ round_no, info, result: r }) => html`<tr><th scope="row">${nm(round_no)}</th><td>${marketCell(t, info, r)}</td><td>${r.participated ? money(r.price, 2) : 'sat out'}</td><td>${num(r.produced)}</td><td>${num(r.sold)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td></tr>`)}</tbody></table></div></details>`;
+    <thead><tr><th scope="col">Round</th>${ctx.map(([h]) => html`<th scope="col">${h}</th>`)}<th scope="col">Your price</th>${made ? html`<th scope="col">Made</th>` : ''}<th scope="col">Sold</th>${brand ? html`<th scope="col">Branding</th>` : ''}<th scope="col">Profit</th></tr></thead>
+    <tbody>${a.rounds.slice().reverse().map(({ round_no, info, result: r }) => html`<tr><th scope="row">${nm(round_no)}</th>${ctx.map(([, f]) => html`<td>${f(info, r)}</td>`)}<td>${r.participated ? money(r.price, 2) : 'sat out'}</td>${made ? html`<td>${num(r.produced)}</td>` : ''}<td>${num(r.sold)}</td>${brand ? html`<td>${money(r.branding)}</td>` : ''}<td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td></tr>`)}</tbody></table></div></details>`;
 }
 
 // After an attempt: each choice beside the best one, what to change, and why the best choice is best.
 export function review(g, c, a, numbered = false, open = true) {
-  const t = g.session.game_type;
+  const t = g.session.game_type, ctx = CONTEXT[t], brand = t === 'monopolistic';
   if (!a.rounds.length) return '';
-  const said = (r) => (r.participated ? `${num(r.produced)} at ${money(r.price, 2)}` : 'Sat out');
-  const bestSaid = (b) => (b.participate ? `${num(b.quantity)} at ${money(b.price, 2)}` : 'Sit out');
+  const amount = (q, price) => (t === 'oligopoly' ? money(price, 2) : `${num(q)} at ${money(price, 2)}`);
+  const said = (r) => (r.participated ? amount(r.produced, r.price) : 'Sat out');
+  const bestSaid = (b) => (b.participate ? amount(b.quantity, b.price) : 'Sit out');
   return html`<details class="card" data-key="rev-${a.id}" ${open ? 'open' : ''}><summary>${numbered ? `Attempt ${a.attempt_no}: ${a.score === null || a.score === undefined ? '' : `${num(a.score, 1)}%`}` : 'Round by round'}</summary>
     ${costLine(g, c, a.rounds[0].info)}
-    <div class="copyable"><div class="scroll"><table class="mini review"><caption class="sr">Attempt ${a.attempt_no}, round by round</caption><thead><tr><th scope="col">Round</th><th scope="col">${marketHead(t)}</th><th scope="col">Your choice</th><th scope="col">Sold</th><th scope="col">Revenue</th><th scope="col">Cost</th><th scope="col">Your profit</th>
-      <th scope="col">Best choice</th><th scope="col">Best profit</th></tr></thead>
-      <tbody>${a.rounds.map(({ round_no, info, result: r, review: v }) => html`<tr><th scope="row">${nm(round_no)}</th><td>${marketCell(t, info, r)}</td><td>${said(r)}</td><td>${num(r.sold)}</td><td>${money(r.revenue, 2)}</td><td>${money(r.total_cost, 2)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td>
+    ${brand ? referenceBlock(c, a) : ''}
+    ${brand ? html`<p class="small">In this table, "best choice" is the best price and output with the brand strength you had that round.</p>` : ''}
+    <div class="copyable"><div class="scroll"><table class="mini review ${brand ? 'tight' : ''}"><caption class="sr">Attempt ${a.attempt_no}, round by round</caption><thead><tr><th scope="col">Round</th>${ctx.map(([h]) => html`<th scope="col">${h}</th>`)}<th scope="col">Your ${t === 'oligopoly' ? 'price' : 'choice'}</th><th scope="col">Sold</th>${brand ? html`<th scope="col">Branding</th>` : ''}<th scope="col">Revenue</th><th scope="col">Cost</th><th scope="col">Your profit</th>
+      <th scope="col">Best ${t === 'oligopoly' ? 'price' : 'choice'}</th><th scope="col">Best profit</th></tr></thead>
+      <tbody>${a.rounds.map(({ round_no, info, result: r, review: v }) => html`<tr><th scope="row">${nm(round_no)}</th>${ctx.map(([, f]) => html`<td>${f(info, r)}</td>`)}<td>${said(r)}</td><td>${num(r.sold)}</td>${brand ? html`<td>${money(r.branding)}</td>` : ''}<td>${money(r.revenue, 2)}</td><td>${money(r.total_cost, 2)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td>
         ${v ? html`<td>${bestSaid(v.best)}</td><td>${money(v.best.profit, 2)}</td>` : ''}</tr>`)}</tbody></table></div>${copyButton()}</div>
+    ${t === 'oligopoly' && a.rounds[0].review ? priceComparison(a) : ''}
     <h2 class="h3">How to do better</h2>
-    <ul class="why">${a.rounds.map(({ round_no, info, hint, review: v }) => (v ? html`<li><strong>${round_no === 0 ? 'Practice' : `Round ${round_no}`}.</strong> ${hint} ${explainBest(t, c, info, v.best)}</li>` : ''))}</ul>
+    <ul class="why">${a.rounds.map(({ round_no, info, hint, review: v }) => (v ? html`<li><strong>${round_no === 0 ? 'Practice' : `Round ${round_no}`}.</strong> ${hint} ${v.why || explainBest(t, c, info, v.best)}</li>` : ''))}</ul>
   </details>`;
+}
+
+// Oligopoly: the student's price beside two classic answers
+function priceComparison(a) {
+  return html`<h2 class="h3">Your price beside two reference prices</h2>
+    <p><strong>Everyone does their best:</strong> the price at which no firm gains by changing its own price (the Nash equilibrium). <strong>Highest joint profit:</strong> the price that would earn all firms together the most. It is hard to keep, because each firm gains by charging a little less than the others.</p>
+    <div class="scroll"><table class="mini review"><caption class="sr">Your price, the Nash price and the joint-profit price, by round</caption>
+      <thead><tr><th scope="col">Round</th><th scope="col">Your price</th><th scope="col">Rivals' average price</th><th scope="col">Everyone does their best</th><th scope="col">Highest joint profit</th></tr></thead>
+      <tbody>${a.rounds.map(({ round_no, result: r, review: v }) => (v ? html`<tr><th scope="row">${nm(round_no)}</th><td>${r.participated ? money(r.price, 2) : 'Sat out'}</td><td>${money(avgOf(r.rivals), 2)}</td><td>${money(v.nash_price, 2)}</td><td>${money(v.joint_price, 2)}</td></tr>` : ''))}</tbody></table></div>`;
+}
+
+// Monopolistic competition: the plan the score is compared with. Branding pays off later, so it is judged over the whole game.
+function referenceBlock(c, a) {
+  const rows = a.rounds.filter((r) => r.round_no > 0 && r.review?.reference);
+  if (!rows.length) return '';
+  const ref = rows.map((r) => r.review.reference), sum = (list) => list.reduce((x, y) => x + y, 0);
+  const spent = ref.filter((x) => x.branding > 0).length, each = Math.max(...ref.map((x) => x.branding));
+  return html`<h2 class="h3">The plan your score is compared with</h2>
+    <p>${spent ? `Spend ${money(each)} on branding in each of the first ${spent} rounds${spent < c.rounds ? ', then nothing, because a brand is worth nothing after the last round' : ''}.` : 'Spend nothing on branding.'} Each round, set the price and output that would be best if rivals kept last round's prices. Against your rivals, that plan earned <strong>${money(sum(ref.map((x) => x.profit)), 2)}</strong>${rows.length < c.rounds ? ` in the ${rows.length} rounds you played` : ''}. You earned <strong>${money(sum(rows.map((r) => r.result.profit)), 2)}</strong> and spent ${money(sum(rows.map((r) => r.result.branding || 0)))} on branding; the plan spent ${money(sum(ref.map((x) => x.branding)))}.</p>
+    <details class="rivals"><summary>See the plan round by round</summary><div class="scroll"><table class="mini review"><caption class="sr">Your choices beside the plan, by round</caption>
+      <thead><tr><th scope="col">Round</th><th scope="col">Your branding</th><th scope="col">Plan: branding</th><th scope="col">Your profit</th><th scope="col">Plan: choice</th><th scope="col">Plan: profit</th></tr></thead>
+      <tbody>${rows.map(({ round_no, result: r, review: v }) => html`<tr><th scope="row">${round_no}</th><td>${money(r.branding || 0)}</td><td>${money(v.reference.branding)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td><td>${v.reference.price === null ? 'Sit out' : `${num(v.reference.quantity)} at ${money(v.reference.price, 2)}`}</td><td>${money(v.reference.profit, 2)}</td></tr>`)}</tbody></table></div></details>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -173,7 +249,9 @@ const act = (body) => (store.game.trial ? soloDemoAct(body) : playAssignment({ s
 function show(solo, message) {
   store.ui.soloActAt = Date.now();
   store.ui.preview = null;
-  setState({ game: { ...store.game, solo } });
+  const { reflection } = store.game; // the questions open as soon as one attempt is finished
+  const ready = solo.attempts.some((a) => a.status === 'submitted');
+  setState({ game: { ...store.game, solo, ...(reflection ? { reflection: { ...reflection, ready } } : {}) } });
   if (message) announce(message);
   focusHeading();
 }

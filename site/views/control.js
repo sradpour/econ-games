@@ -15,7 +15,7 @@ import { roundsTotal, moveStrip, firmHistory } from './panels.js';
 import { tournamentResults } from './lab.js';
 import { costsInstructor, costsProjector, costsSolve } from './costs.js';
 import { writeClipboard } from '../lib/tables.js';
-import { fmtDue, toLocalInput, fromLocalInput, defaultDue } from '../lib/due.js';
+import { fmtDue, toLocalInput, fromLocalInput, defaultDue, shortWhen } from '../lib/due.js';
 
 let stop = null, current = null, loading = false, again = false;
 
@@ -61,6 +61,7 @@ async function load() {
     }
     if (isSelfPaced(st.session.game_type, st.session.config) || st.session.closes_at) {
       st.progress = await rpc('instructor_progress', { p_session: id }).catch(() => null);
+      if (Object.keys(st.progress?.questions || {}).length) st.reflections = await rpc('instructor_reflections', { p_session: id }).catch(() => null);
     }
     syncClock(st.server_now);
     setState({ ctrl: st });
@@ -108,6 +109,7 @@ export function renderControl(route) {
     ${s.status === 'lobby' ? lobbyPanel(st, c) : ''}
     ${s.game_type === 'pd_tournament' ? tournamentPanel(st, c) : (s.status !== 'lobby' && !isSolo(s.game_type, c) ? livePanels(st, c, teamOf) : '')}
     ${st.progress && s.status !== 'lobby' ? progressPanel(st, c) : ''}
+    ${st.reflections && s.status !== 'lobby' ? answersPanel(st) : ''}
     ${displaySettings(st, c)}
     <div class="danger-zone"><button class="danger" data-action="delete-game">Delete this game and its results</button>
       <span class="small muted">For a game you couldn't finish or a test. Download the grades first if you need them.</span></div>
@@ -173,6 +175,7 @@ function soloControls(st, c) {
     <p class="big-line">${s.status === 'finished' ? 'Closed. Scores are final.' : onlyExtensions(st) ? `Closed for the class. Open for students with an extension until ${fmtDue(st.progress.last_due)}.` : 'Open: students can start any time.'}</p>
     <p>${count('submitted')} submitted · ${count('in_progress')} in progress${count('incomplete') ? ` · ${count('incomplete')} incomplete` : ''} · ${count('not_started')} not started</p>
     <p class="small muted">${c.rounds} rounds${c.practice ? ' after a practice round' : ''}, ${attemptsText(c)}. Graded by ${c.grade_by === 'completion' ? 'completion' : 'performance'}.</p>
+    ${classMean(rows)}
     ${s.status === 'finished' ? html`<p class="small muted">To let one student in again, give them an extension below.</p>` : dueEditor(s)}
     <div class="row wrap">${preview}${s.status === 'finished' ? '' : closeButtons(st)}</div>
   </section>`;
@@ -184,7 +187,6 @@ function rowStatus(r, t) {
   if (r.status === 'in_progress' && r.round !== null) return r.round === 0 ? 'In progress: practice' : `In progress: round ${r.round}`;
   return ROW_STATUS[r.status];
 }
-const shortWhen = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–');
 
 function progressPanel(st, c) {
   const s = st.session, t = s.game_type;
@@ -232,12 +234,50 @@ function studentDetail(st, c, r) {
     ${isSolo(s.game_type, c) ? tries === null ? html`<p class="muted">Loading rounds…</p>` : tries.length ? tries.map((a) => attemptDetail(s.game_type, a)) : html`<p class="muted">No attempts yet.</p>` : ''}</div>`;
 }
 
+/** The average of the students who finished. Students see it only after the due date, and only if 5 or more finished. */
+function classMean(rows) {
+  const done = rows.filter((r) => r.status === 'submitted' && r.score !== null).map((r) => Number(r.score));
+  return done.length ? html`<p>Class average: <strong>${num(done.reduce((a, b) => a + b, 0) / done.length, 1)}%</strong> of ${plural(done.length, 'finished student')}. ${done.length < 5 ? 'Students see it only when 5 or more have finished and the due date has passed.' : 'Students see it once the due date has passed.'}</p>` : '';
+}
+
+// Written answers: read them all in one place, and give points
+const ANSWER_STATUS = { none: 'No answer', draft: 'Draft only', submitted: 'Submitted' };
+function answersPanel(st) {
+  const q = st.progress.questions, keys = Object.keys(q).sort();
+  const by = Object.fromEntries(st.reflections.map((r) => [r.user_id, r]));
+  const rows = st.progress.rows.filter((r) => r.reflection !== 'none' || r.reflection_points !== null);
+  const sent = rows.filter((r) => r.reflection === 'submitted').length;
+  return html`<section class="card answers-card"><h2>Written answers (${sent} submitted)</h2>
+    <ol class="small">${keys.map((k) => html`<li>${q[k]}</li>`)}</ol>
+    <p class="small muted">Points save when you leave the box. They are in their own column in the grade downloads and never change the score. Students do not see them on this site.</p>
+    ${rows.length ? rows.map((r) => { const a = by[r.user_id] || {}; const text = a.answers || a.draft || {};
+      return html`<article class="answer-row" data-key="ans-${r.user_id}"><h3>${r.name} <span class="small muted">${ANSWER_STATUS[r.reflection]}${a.submitted_at ? ` ${shortWhen(a.submitted_at)}` : ''}</span></h3>
+        ${keys.map((k, i) => html`<p class="answer"><strong>${i + 1}.</strong> ${text[k] || html`<span class="muted">No answer</span>`}</p>`)}
+        <div class="field inline-field"><label for="pts_${r.user_id}">Points<span class="sr"> for ${r.name}</span></label><input id="pts_${r.user_id}" type="number" min="0" max="1000" step="any" value="${r.reflection_points ?? ''}" data-change="refl-points" data-user="${r.user_id}"></div></article>`; })
+      : html`<p class="muted">No answers yet.</p>`}</section>`;
+}
+on('refl-points', async (el) => {
+  const v = el.value.trim() === '' ? null : Number(el.value);
+  if (v !== null && !(v >= 0 && v <= 1000)) throw fieldFail(el, 'Enter a number from 0 to 1000, or leave it empty.');
+  await rpc('instructor_reflection_points', { p_session: current, p_user: el.dataset.user, p_points: v });
+  el.dataset.dirty = '';
+  toast(v === null ? 'Points cleared' : 'Points saved');
+  load();
+});
+
+const DETAIL = {
+  monopoly: ['Demand', (r) => `${r.info.demand_a} − ${r.info.demand_b}P`],
+  competitive: ['Market price', (r) => money(r.info.market_price, 2)],
+  oligopoly: ['Buyers', (r) => num(r.info.buyers)],
+  monopolistic: ['Buyers', (r) => num(r.info.buyers)],
+};
 function attemptDetail(t, a) {
-  const say = (x, q) => (x ? `${num(q)} at ${money(x, 2)}` : 'sat out');
+  const say = (x, q) => (x ? (t === 'oligopoly' ? money(x, 2) : `${num(q)} at ${money(x, 2)}`) : 'sat out');
+  const [head, cell] = DETAIL[t], brand = t === 'monopolistic';
   return html`<h3>Attempt ${a.attempt_no}: ${a.status === 'reset' ? `reset by ${a.reset_by || 'an instructor'}, ${shortWhen(a.reset_at)}` : `${num(a.score, 1)}%, profit ${money(a.profit, 2)}`}</h3>
     ${a.rounds[0]?.info.wage !== undefined ? html`<p class="small muted">Costs: wage ${money(a.rounds[0].info.wage, 2)}, raw material ${money(a.rounds[0].info.material_price, 2)}, fixed cost ${money(a.rounds[0].info.fixed_cost, 2)}.</p>` : ''}
-    <div class="scroll"><table class="mini"><caption class="sr">Attempt ${a.attempt_no}, round by round</caption><thead><tr><th scope="col">Round</th><th scope="col">${t === 'monopoly' ? 'Demand' : 'Market price'}</th><th scope="col">Choice</th><th scope="col">Profit</th><th scope="col">Best choice</th><th scope="col">Best profit</th><th scope="col">Points</th></tr></thead><tbody>
-      ${a.rounds.map((r) => html`<tr><th scope="row">${r.round_no || 'Practice'}</th><td>${t === 'monopoly' ? `${r.info.demand_a} − ${r.info.demand_b}P` : money(r.info.market_price, 2)}</td><td>${say(r.result.price, r.result.produced)}</td><td>${money(r.result.profit, 2)}</td><td>${say(r.review.best.price, r.review.best.quantity)}</td><td>${money(r.review.best.profit, 2)}</td><td>${r.round_no ? num(r.review.points, 1) : '–'}</td></tr>`)}</tbody></table></div>
+    <div class="scroll"><table class="mini"><caption class="sr">Attempt ${a.attempt_no}, round by round</caption><thead><tr><th scope="col">Round</th><th scope="col">${head}</th><th scope="col">Choice</th>${brand ? html`<th scope="col">Branding</th>` : ''}<th scope="col">Profit</th><th scope="col">Best choice</th><th scope="col">Best profit</th><th scope="col">Points</th></tr></thead><tbody>
+      ${a.rounds.map((r) => html`<tr><th scope="row">${r.round_no || 'Practice'}</th><td>${cell(r)}</td><td>${say(r.result.price, r.result.produced)}</td>${brand ? html`<td>${money(r.result.branding || 0)}</td>` : ''}<td>${money(r.result.profit, 2)}</td><td>${say(r.review.best.price, r.review.best.quantity)}</td><td>${money(r.review.best.profit, 2)}</td><td>${r.round_no && r.review.points !== null ? num(r.review.points, 1) : '–'}</td></tr>`)}</tbody></table></div>
     ${a.status === 'reset' ? '' : html`<button type="button" data-action="reset-attempt" data-id="${a.id}" data-n="${a.attempt_no}">Reset attempt ${a.attempt_no}</button>`}`;
 }
 
@@ -284,16 +324,21 @@ on('p-export', async (el) => {
   const base = `${s.class_name} - ${s.title}`;
   if (el.dataset.kind === 'site') { downloadCsv(`${base} - course site.csv`, courseSiteRows(rows)); return; }
   if (el.dataset.kind === 'grades') {
+    const q = st.progress?.questions || {}, keys = Object.keys(q).sort();
+    const refl = keys.length ? Object.fromEntries((await rpc('instructor_reflections', { p_session: current })).map((r) => [r.user_id, r])) : {};
+    const reflectionCells = (r) => (keys.length ? { 'reflection status': ANSWER_STATUS[r.reflection], ...Object.fromEntries(keys.map((k, i) => [`answer ${i + 1}: ${q[k]}`, (refl[r.user_id]?.answers || refl[r.user_id]?.draft || {})[k] || ''])), 'reflection points': r.reflection_points ?? '' } : {});
     downloadCsv(`${base} - grades.csv`, rows.map((r) => ({ name: r.name, student_id: r.student_id || '', email: r.email, status: rowStatus(r, t), 'score %': scoreCell(r),
       ...(isSolo(t, s.config) ? { 'total profit $': r.raw ?? '' } : t === 'pd_tournament' ? { 'tournament points': r.raw ?? '', 'rank bonus': r.bonus ?? '' } : {}),
-      attempts: r.attempts, last_activity: r.last_activity || '', due: r.due_at || '', extension: r.extension?.due_at || '', extra_attempts: r.extension?.extra_attempts || '' })));
+      attempts: r.attempts, last_activity: r.last_activity || '', due: r.due_at || '', extension: r.extension?.due_at || '', extra_attempts: r.extension?.extra_attempts || '', ...reflectionCells(r) })));
     return;
   }
   const all = await rpc('instructor_attempts', { p_session: current, p_user: null });
-  downloadCsv(`${base} - all rounds.csv`, all.flatMap((a) => a.rounds.map((r) => ({ name: a.name, student_id: a.student_id || '', email: a.email, attempt: a.attempt_no, attempt_status: a.status,
-    round: r.round_no || 'practice', ...r.info, practice: undefined, price: r.result.price ?? '', made: r.result.produced, sold: r.result.sold, revenue: r.result.revenue, total_cost: r.result.total_cost, profit: r.result.profit,
-    best_price: r.review.best.price ?? '', best_quantity: r.review.best.quantity, best_profit: r.review.best.profit, points: r.round_no ? r.review.points : '', decided_at: r.decided_at }))));
+  downloadCsv(`${base} - all rounds.csv`, all.flatMap((a) => a.rounds.map(({ info: { practice: _p, rivals: _r, round_no: _n, ...info }, ...r }) => ({ name: a.name, student_id: a.student_id || '', email: a.email, attempt: a.attempt_no, attempt_status: a.status,
+    round: r.round_no || 'practice', ...info, ...(r.result.rivals ? { rivals_average_price: avgPrice(r.result.rivals) } : {}), price: r.result.price ?? '', made: r.result.produced, sold: r.result.sold, ...(t === 'monopolistic' ? { branding: r.result.branding || 0 } : {}), revenue: r.result.revenue, total_cost: r.result.total_cost, profit: r.result.profit,
+    best_price: r.review.best.price ?? '', best_quantity: r.review.best.quantity, best_profit: r.review.best.profit, points: r.round_no ? r.review.points ?? '' : '', decided_at: r.decided_at }))));
 });
+
+const avgPrice = (list) => { const p = list.map((x) => x.price).filter((x) => x !== null); return p.length ? Math.round((100 * p.reduce((a, b) => a + b, 0)) / p.length) / 100 : ''; };
 
 function selfPacedControls(st, c) {
   const s = st.session;
@@ -528,7 +573,7 @@ function lastRoundTable(st, c, teamOf, rows, roundNo) {
 function displaySettings(st, c) {
   const s = st.session;
   const keys = ['leaderboard', 'show_prices', 'reveal_at_end', 'auto_advance'];
-  const fields = SETTINGS[s.game_type].filter((f) => keys.includes(f.key));
+  const fields = SETTINGS[s.game_type].filter((f) => keys.includes(f.key) && (!f.showIf || f.showIf(c)));
   const rest = SETTINGS[s.game_type].filter((f) => !keys.includes(f.key) && (!f.showIf || f.showIf(c)));
   return html`<details class="card"><summary>Settings</summary>
     ${fields.length ? html`<form class="stack" data-action="save-display">

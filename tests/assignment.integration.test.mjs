@@ -424,3 +424,127 @@ test('completion grading: finishing earns 100 whatever the profit', async () => 
   await T('instructor_control', { p_session: id, p_action: 'finish' });
   assert.equal((await as(S[0])('get_state', { p_session: id })).solo.can_start, false);
 });
+
+// ---------------------------------------------------------------------------
+// Computer rivals, reflection questions and the class average
+
+/** Plays the active attempt of a game with computer rivals. pick(info, config) → decision */
+async function playRivals(e, id, pick) {
+  let sl = (await as(e)('get_state', { p_session: id })).solo;
+  const c = await config(id);
+  while (act(sl)) { const a = act(sl); const r = await decide(e, id, a, pick(a.info, c)); assert.equal(r.played, true); sl = r.solo; }
+  return sl;
+}
+const avgPrice = (info) => Math.round((100 * info.rivals.reduce((s, r) => s + r.price, 0)) / info.rivals.length) / 100;
+
+test('oligopoly assignment: computer rivals on the server, individual play, nothing hidden is sent', async () => {
+  const id = await create('oligopoly', { rounds: 4, attempts: 'set', attempts_n: 2 });
+  const st = (await T('instructor_state', { p_session: id })).session;
+  assert.equal(st.status, 'running'); assert.equal(st.config.team_mode, 'individual');
+  await open(S[0], id); await open(S[1], id);
+  const first = await start(S[0], id);
+  const info = act(first).info;
+  assert.equal(info.rivals.length, 5);
+  assert.deepEqual(Object.keys(info.rivals[0]).sort(), ['name', 'price']);
+  assert.match(info.rivals[0].name, /^Computer rival/);
+  for (const secret of ['profile', 'bias', 'seed', 'nash', 'plan', 'review', 'best']) assert.ok(!JSON.stringify(first).includes(secret), secret);
+  const sl = await playRivals(S[0], id, (i) => ({ price: avgPrice(i) }));
+  const a = sl.attempts[0];
+  assert.equal(a.status, 'submitted'); assert.ok(a.score >= 85, String(a.score));
+  assert.ok(a.rounds.every((r) => r.review.nash_price > 0 && r.review.joint_price > r.review.nash_price && r.review.why));
+  assert.ok(a.rounds.every((r) => r.result.rivals.length === 5));
+  await start(S[1], id);
+  const out0 = await playRivals(S[1], id, () => ({ participate: false }));
+  assert.equal(out0.attempts[0].score, 0);
+  const r = await row(S[0], id);
+  assert.equal(r.status, 'submitted'); assert.equal(Number(r.score), a.score);
+});
+
+test('monopolistic competition assignment: branding carries over, the whole game is compared with the reference plan', async () => {
+  const id = await create('monopolistic', { rounds: 5, attempts: 'one' });
+  await open(S[0], id);
+  await start(S[0], id);
+  const sl = await playRivals(S[0], id, (i) => ({ price: 12.5, quantity: 60, branding: i.round_no < 4 ? 80 : 0 }));
+  const a = sl.attempts[0];
+  assert.ok(a.score > 40, String(a.score));
+  const scored = a.rounds.filter((r) => r.round_no > 0);
+  assert.equal(scored[0].info.my_brand, 0, 'practice leaves no brand behind');
+  assert.equal(scored[1].info.my_brand, 80);
+  assert.ok(scored.every((r) => r.review.points === null && r.review.reference.profit !== undefined));
+});
+
+test('reflection: after the game, drafts save, submitted answers stay, instructor points export separately', async () => {
+  const id = await create('monopoly', { rounds: 3, practice: false, attempts: 'set', attempts_n: 2, reflect: true, reflection_q1: ' How did you choose? ', reflection_q2: '', reflection_q3: 'Why?', reflection_min: 3 }, 'Reflect');
+  const me = as(S[0]);
+  await open(S[0], id);
+  const state = async () => (await me('get_state', { p_session: id })).reflection;
+  assert.deepEqual((await state()).questions, { q1: 'How did you choose?', q3: 'Why?' });
+  assert.equal((await state()).ready, false);
+  await fails(me('save_reflection', { p_session: id, p_answers: { q1: 'x' }, p_submit: false }), /Finish the game first/);
+  await start(S[0], id); await play(S[0], id, useBest);
+  assert.equal((await state()).ready, true);
+  await me('save_reflection', { p_session: id, p_answers: { q1: 'I looked', extra: 'ignored', q3: 5 }, p_submit: false });
+  assert.deepEqual((await state()).draft, { q1: 'I looked', q3: '5' });
+  assert.equal((await row(S[0], id)).reflection, 'draft');
+  await fails(me('save_reflection', { p_session: id, p_answers: { q1: 'I looked', q3: '' }, p_submit: true }), /Answer 1 has 2 words. It needs at least 3/);
+  await fails(me('save_reflection', { p_session: id, p_answers: { q1: 'I compared revenue and cost', q3: ' ' }, p_submit: true }), /Answer every question/);
+  await me('save_reflection', { p_session: id, p_answers: { q1: 'I compared revenue and cost', q3: 'Fewer people would buy' }, p_submit: true });
+  await me('save_reflection', { p_session: id, p_answers: { q1: 'half a new', q3: '' }, p_submit: false });
+  const st = await state();
+  assert.equal(st.answers.q1, 'I compared revenue and cost', 'a later draft does not touch what was submitted');
+  assert.equal(st.draft.q1, 'half a new');
+  assert.equal('points' in st, false);
+  // Nobody else can write here, read it, or give points
+  await fails(as(S[1])('save_reflection', { p_session: id, p_answers: { q1: 'x' }, p_submit: false }), /Join the game first/);
+  await fails(as(S[1])('instructor_reflections', { p_session: id }), /./);
+  await fails(as(S[0])('instructor_reflection_points', { p_session: id, p_user: uid[S[0]], p_points: 10 }), /./);
+  await fails(as('colleague@stockton.edu')('instructor_reflections', { p_session: id }), /./);
+  await fails(asApi(S[0], 'select * from public.reflections'), /permission denied/);
+  // Points: separate from the score, in both downloads
+  await fails(T('instructor_reflection_points', { p_session: id, p_user: uid[S[0]], p_points: -1 }), /between 0 and 1000/);
+  await T('instructor_reflection_points', { p_session: id, p_user: uid[S[0]], p_points: 8.5 });
+  const r = await row(S[0], id);
+  assert.equal(Number(r.reflection_points), 8.5); assert.equal(Number(r.score), 100); assert.equal(r.reflection, 'submitted');
+  assert.equal((await T('instructor_reflections', { p_session: id }))[0].answers.q3, 'Fewer people would buy');
+  const book = classGradebook(await T('export_class', { p_class: classId }));
+  const col = book.columns.find((x) => x.startsWith('Reflect') && x.includes('reflection points'));
+  assert.ok(col, book.columns.join(' | '));
+  assert.equal(book.rows.find((x) => x.email === S[0])[col], 8.5);
+  assert.equal(book.rows.find((x) => x.email === S[1])[col], '');
+  // Closed: answers can no longer change; points still can
+  await T('instructor_control', { p_session: id, p_action: 'finish' });
+  await fails(me('save_reflection', { p_session: id, p_answers: { q1: 'late change now', q3: 'late change now' }, p_submit: true }), /due date has passed/);
+  await T('instructor_reflection_points', { p_session: id, p_user: uid[S[0]], p_points: null });
+  assert.equal((await row(S[0], id)).reflection_points, null);
+});
+
+test('reflection: costs assignments and tournaments too; none when it is off or the game is live', async () => {
+  const q = { reflect: true, reflection_q1: 'Why?' };
+  const costs = await create('costs', { ...q });
+  await open(S[0], costs);
+  assert.equal((await as(S[0])('get_state', { p_session: costs })).reflection.ready, false);
+  await as(S[0])('costs_submit', { p_session: costs, p_payload: { schedule: {} } }); await drain();
+  assert.equal((await as(S[0])('save_reflection', { p_session: costs, p_answers: { q1: 'Because' }, p_submit: true })).answers.q1, 'Because');
+  const off = await create('monopoly', { rounds: 3, reflection_q1: 'Not asked' });
+  await open(S[0], off);
+  assert.equal((await as(S[0])('get_state', { p_session: off })).reflection, undefined);
+  const live = (await T('create_session', { p_class: classId, p_game_type: 'monopoly', p_title: 'live', p_config: { pace: 'live', ...q } })).id;
+  await as(S[0])('join_session', { p_session: live });
+  assert.equal((await as(S[0])('get_state', { p_session: live })).reflection, undefined);
+});
+
+test('class average: only after the due date, only once this student is done, and only with 5 finishers', async () => {
+  const id = await create('monopoly', { rounds: 3, practice: false, attempts: 'one' });
+  const seen = async (e) => (await as(e)('get_state', { p_session: id })).class_average;
+  for (const [i, e] of S.slice(0, 4).entries()) { await open(e, id); await start(e, id); await play(e, id, i < 2 ? useBest : out); }
+  await open(S[4], id); await start(S[4], id);
+  assert.equal(await seen(S[0]), null, 'still open');
+  await T('instructor_set_extension', { p_session: id, p_user: uid[S[4]], p_due: days(3) });
+  await T('instructor_set_due', { p_session: id, p_due: past() });
+  assert.equal(await seen(S[0]), null, 'only four finished');
+  await play(S[4], id, useBest);
+  assert.deepEqual(await seen(S[0]), { score: 60, students: 5 });
+  assert.equal(await seen(S[4]), null, 'an extension is still running for this student');
+  await T('instructor_control', { p_session: id, p_action: 'finish_all' }); await drain();
+  assert.deepEqual(await seen(S[4]), { score: 60, students: 5 });
+});

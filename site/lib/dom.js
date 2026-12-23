@@ -27,7 +27,7 @@ function syncAttrs(from, to) {
   // A <details> element's open/closed state belongs to the user once it is on the page.
   // A field with an error keeps its link to the message, and a heading that was given focus stays focusable.
   const keep = (name) => name === 'data-dirty' || (name === 'open' && from.tagName === 'DETAILS')
-    || (from.dataset?.err && ['data-err', 'aria-invalid', 'aria-describedby'].includes(name)) || (name === 'tabindex' && from.tagName === 'H1');
+    || (from.dataset?.err && ['data-err', 'aria-invalid', 'aria-describedby'].includes(name)) || (name === 'tabindex' && /^H[12]$/.test(from.tagName));
   for (const a of [...from.attributes]) if (!to.hasAttribute(a.name) && !keep(a.name)) from.removeAttribute(a.name);
   for (const a of [...to.attributes]) if (from.getAttribute(a.name) !== a.value && !keep(a.name)) from.setAttribute(a.name, a.value);
 }

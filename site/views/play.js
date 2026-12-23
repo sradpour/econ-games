@@ -7,6 +7,7 @@ import { statusChip } from './student.js';
 import { decisionPanel, lastResult, historyBlock, publicBlock, finalBlock, stageLabel, roundsTotal, spokenResult } from './panels.js';
 import { renderSolo, soloTitle, assignmentFacts, submitSolo } from './solo.js';
 import { renderLab } from './lab.js';
+import { reflectionBlock } from './reflection.js';
 import { demoSubmit, demoPass, soloDemoJoin } from '../lib/demo.js';
 import { startChatPolling, stopChatPolling, commonsLoaded } from './commons.js';
 import { scene } from './scenes.js';
@@ -19,7 +20,7 @@ let loading = false, again = false;
 export function enterPlay(id) {
   currentId = id;
   setState({ game: null });
-  store.ui.quiz = null; store.ui.preview = null; store.ui.pg = null; store.ui.peek = null; store.ui.soloMoved = null; store.ui.lab = null;
+  store.ui.quiz = null; store.ui.preview = null; store.ui.pg = null; store.ui.peek = null; store.ui.soloMoved = null; store.ui.lab = null; store.ui.refl = null;
   load();
   stopWatch = watchSession(id, { onChange: load, onSaved: savedElsewhere });
   startChatPolling();
@@ -116,12 +117,13 @@ export function renderPlay() {
         <p class="small muted">Switching starts the demo over.</p></div>` : ''}` : html`<a class="back" href="#/">← ${s.class_name}</a>`}
     ${s.closes_at && s.status !== 'finished' && !g.demo ? dueBanner(g) : ''}
     ${!g.joined ? intro(g, cfg)
+      : g.solo && (s.status === 'finished' || g.me.passed_check) ? renderSolo(g, cfg) // closed or not: the student's own score and review
       : s.status === 'finished' ? finished(g, cfg)
       : !g.me.passed_check ? quiz(g, cfg)
-      : g.solo ? renderSolo(g, cfg)
       : s.status === 'lobby' ? lobby(g, cfg)
       : s.team_mode === 'teams' && !g.me.team_id ? lateTeams(g)
       : live(g, cfg)}
+    ${g.joined && g.me.passed_check ? reflectionBlock(g) : ''}
   </main>`;
 }
 

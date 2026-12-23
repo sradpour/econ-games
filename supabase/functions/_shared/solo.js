@@ -3,9 +3,11 @@
 // the same code for the demo and for the instructor's preview.
 //
 // Round 0 is the unscored practice round; scored rounds are 1..rounds.
-// A scenario is one set of numbers for a whole attempt: the firm's costs, and a demand curve or market price per round.
+// A scenario is one set of numbers for a whole attempt: the firm's costs, and a demand curve, market price or number of
+// buyers per round. Oligopoly and monopolistic competition also have computer rivals (rivals.js).
 // The attempt's seed fixes its scenario, so an attempt can be replayed.
-import { normalizeConfig, resolveStage, makeRng, variableCost, SOLO_GAMES } from './engine.js';
+import { normalizeConfig, resolveStage, makeRng, variableCost, benchmarks, SOLO_GAMES } from './engine.js';
+import { hasRivals, rivalCount, drawRivals, openingMarket, publicMarket, playMarket, bestAgainst, referencePlan, outlook, roundConfig, brandAfter } from './rivals.js';
 
 const ME = 'me';
 const round2 = (v) => Math.round(v * 100) / 100;
@@ -210,17 +212,38 @@ const costsOf = (c) => Object.fromEntries(COST_KEYS.map((k) => [k, c[k]]));
 export function soloPlan(gameType, rawConfig, seed) {
   const base = soloConfig(gameType, rawConfig);
   const c = soloConfig(gameType, { ...base, ...scenarioCosts(gameType, base, seed) });
+  if (hasRivals(gameType)) return rivalPlan(gameType, c, seed);
   return { costs: costsOf(c), ...(gameType === 'monopoly' ? drawMonopoly(c, seed) : drawCompetitive(c, seed)) };
+}
+/** With rivals, the best answers depend on how the game goes, so they are worked out round by round. */
+function rivalPlan(gameType, c, seed) {
+  const plan = { costs: costsOf(c), ...drawRivals(gameType, c, seed) };
+  for (const r of [...plan.rounds, plan.practice]) Object.assign(r.info, costsOf(c));
+  if (gameType === 'monopolistic') plan.reference = referencePlan(c, seed, plan);
+  return plan;
 }
 
 /** Can these settings be graded? Returns null when they can, or a sentence saying what to change. */
 export function soloProblem(gameType, rawConfig) {
   let c;
   try { c = soloConfig(gameType, rawConfig); } catch (e) { return e.message; }
-  return costsProblem(gameType, c);
+  const p = costsProblem(gameType, c);
+  if (p || gameType !== 'monopolistic') return p;
+  // Try two whole scenarios: the reference plan must earn clearly more than staying closed.
+  return [7919, 15838].every((s) => worthPlaying(c, soloPlan(gameType, rawConfig, s))) ? null
+    : 'With these settings even a good plan earns little more than staying closed, so it cannot be graded. Lower the fixed cost or the wage, or raise the number of buyers.';
 }
+const worthPlaying = (c, plan) => plan.reference.total - c.rounds * sitOutProfit(soloConfig('monopolistic', { ...c, ...plan.costs })) >= 0.25 * c.rounds * Math.max(4, c.fixed_cost);
 function costsProblem(gameType, c) {
   if (!(c.mc_slope > 0)) return 'Marginal cost must rise with output. Set a wage above $0.';
+  if (hasRivals(gameType)) {
+    const b = benchmarks(gameType, c, rivalCount(gameType) + 1);
+    if (!(b.nash_price < 0.8 * c.max_price)) return `Rivals would charge about $${b.nash_price.toFixed(2)}, too close to the highest allowed price. Raise the highest allowed price or the price sensitivity.`;
+    // The hardest round: fewest buyers, who care most about price
+    const hard = benchmarks(gameType, { ...c, buyers_per_firm: c.buyers_per_firm * (1 - c.buyers_change / 100), price_sensitivity: c.price_sensitivity * (1 + c.sensitivity_change / 100) }, rivalCount(gameType) + 1);
+    if (!(hard.nash_profit - sitOutProfit(c) >= 0.5 * Math.max(4, c.fixed_cost))) return 'With these settings firms earn little more than they would by staying closed, so it cannot be graded. Lower the fixed cost or the wage, or raise the number of buyers.';
+    return null;
+  }
   if (gameType === 'monopoly') {
     for (let k = 1; k <= 10; k++) {
       if (!(drawMonopoly(c, k * 7919).best_total > 0)) {
@@ -239,7 +262,8 @@ function costsProblem(gameType, c) {
 // Playing
 
 /** What the student sees when a round opens. No best answers, no later rounds. */
-const publicInfo = (plan, roundNo) => ({ round_no: roundNo, practice: roundNo === 0, ...(roundNo === 0 ? plan.practice : plan.rounds[roundNo - 1]).info });
+const publicInfo = (gameType, plan, roundNo, market) => ({ round_no: roundNo, practice: roundNo === 0, ...(roundNo === 0 ? plan.practice : plan.rounds[roundNo - 1]).info,
+  ...(market ? publicMarket(gameType, plan, market) : {}) });
 
 /** Start an attempt. Returns { state, round_no, info }. */
 export function startSolo(gameType, rawConfig, seed, { practice = false } = {}) {
@@ -247,15 +271,18 @@ export function startSolo(gameType, rawConfig, seed, { practice = false } = {}) 
   if (problem) throw new Error(problem);
   const plan = soloPlan(gameType, rawConfig, seed);
   if (!(gameType !== 'monopoly' || plan.best_total > 0)) throw new Error('These settings cannot be graded. Ask your instructor to check them.');
-  const state = { plan, engine: freshEngine(), points: {}, profit: {} };
+  const rivals = hasRivals(gameType);
+  const state = { plan, engine: rivals ? openingMarket(plan) : freshEngine(), points: {}, profit: {} };
   const round_no = practice ? 0 : 1;
-  return { state, round_no, info: publicInfo(plan, round_no) };
+  return { state, round_no, info: publicInfo(gameType, plan, round_no, rivals ? state.engine : null) };
 }
 const freshEngine = () => ({ n_start: 1, cum: { [ME]: 0 }, rounds_played: { [ME]: 0 }, last: {} });
 
 /** 0–100 for one round, by how close the profit is to the best available. */
 export function roundPoints(gameType, c, best, profit) {
   const out = sitOutProfit(c);
+  // In a price war the best may be barely better than closing. Then small mistakes should not cost everything.
+  if (hasRivals(gameType) && best.participate) return clamp(100 - (100 * (best.profit - profit)) / Math.max(best.profit - out, 0.5 * c.fixed_cost, 1), 0, 100);
   if (best.participate) return clamp((100 * (profit - out)) / (best.profit - out), 0, 100);
   if (profit >= out - 1e-9) return 100;
   const avoidable = c.fixed_cost * c.avoidable_share;
@@ -270,6 +297,11 @@ export function soloScore(gameType, rawConfig, state) {
   let score;
   if (c.grade_by === 'completion') score = (100 * played) / c.rounds;
   else if (gameType === 'monopoly') score = (100 * profit) / state.plan.best_total;
+  else if (gameType === 'monopolistic') {
+    // Branding pays off later, so the whole game is compared with the reference plan. Closing every round earns 0.
+    const out = sitOutProfit(soloConfig(gameType, { ...c, ...state.plan.costs }));
+    score = (100 * (profit - played * out)) / (state.plan.reference.total - c.rounds * out);
+  }
   else score = Object.values(state.points).reduce((s, x) => s + x, 0) / c.rounds;
   return { score: round1(clamp(score, 0, 100)), profit, played, rounds: c.rounds };
 }
@@ -282,6 +314,11 @@ export function decisionProblem(gameType, rawConfig, d) {
   const isNum = (v) => v !== null && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
   if (!isNum(d.price) || Number(d.price) <= 0) return { field: 'price', message: 'Enter a price above $0.' };
   if (Number(d.price) > c.max_price) return { field: 'price', message: `The highest price allowed is $${c.max_price}.` };
+  if (gameType === 'monopolistic') {
+    if (d.branding !== undefined && d.branding !== null && d.branding !== '' && (!isNum(d.branding) || Number(d.branding) < 0)) return { field: 'branding', message: 'Enter what to spend on branding, or 0.' };
+    if (Number(d.branding) > c.max_branding) return { field: 'branding', message: `The most you can spend on branding is $${c.max_branding} a round.` };
+  }
+  if (gameType === 'oligopoly') return null;
   if (!isNum(d.quantity) || Number(d.quantity) < 0 || !Number.isInteger(Number(d.quantity))) return { field: 'quantity', message: 'Enter how many to make, as a whole number.' };
   if (Number(d.quantity) > c.max_quantity) return { field: 'quantity', message: `The most you can make is ${c.max_quantity}.` };
   return null;
@@ -296,6 +333,7 @@ export function playSolo(gameType, rawConfig, seed, state0, roundNo, decision) {
   const c = soloConfig(gameType, withCosts(rawConfig, state0.plan.costs));
   const problem = decisionProblem(gameType, rawConfig, decision);
   if (problem) throw new Error(problem.message);
+  if (hasRivals(gameType)) return playWithRivals(gameType, rawConfig, c, seed, state0, roundNo, decision);
   const state = structuredClone(state0);
   const cur = roundNo === 0 ? state.plan.practice : state.plan.rounds[roundNo - 1];
   const cfg = { ...c, pace: 'live', rounds: 1e9, leaderboard: 'never' }; // this file counts the rounds
@@ -322,9 +360,47 @@ export function playSolo(gameType, rawConfig, seed, state0, roundNo, decision) {
   return {
     state, decision: d, result, review: { best, sit_out_profit: sitOutProfit(c), points },
     hint: hintFor(gameType, c, cur.info, p, best),
-    finished: last, round_no: next, info: next === null ? null : publicInfo(state.plan, next),
+    finished: last, round_no: next, info: next === null ? null : publicInfo(gameType, state.plan, next),
     score: soloScore(gameType, rawConfig, state),
   };
+}
+
+function playWithRivals(gameType, rawConfig, c, seed, state0, roundNo, decision) {
+  const state = structuredClone(state0), { plan } = state;
+  const brand = gameType === 'monopolistic';
+  const seen = publicInfo(gameType, plan, roundNo, state.engine); // what the student saw when deciding
+  const d = decision.participate === false ? { participate: false }
+    : { participate: true, price: round2(Number(decision.price)), ...(brand ? { quantity: Number(decision.quantity), branding: round2(Number(decision.branding) || 0) } : {}) };
+  const p = playMarket(gameType, c, seed, plan, state.engine, roundNo, d);
+  const spend = d.branding || 0, myBrand = brand ? brandAfter(c, seen.my_brand, d.participate ? spend : 0) : 0;
+  const best = bestAgainst(gameType, p.config, seen, p.rivals, myBrand, d.participate ? spend : 0);
+  const points = brand ? null : round1(roundPoints(gameType, c, best, p.result.profit));
+  const last = roundNo >= c.rounds;
+  if (roundNo === 0) state.engine = openingMarket(plan); // practice leaves no trace
+  else { state.engine = p.market; state.points[roundNo] = brand ? 0 : points; state.profit[roundNo] = p.result.profit; }
+  const result = { ...p.result, auto: false, buyers: seen.buyers, rivals: p.rivals.map(({ name, price }) => ({ name, price })) };
+  if (roundNo === 0) delete result.cumulative;
+  const review = { best, sit_out_profit: sitOutProfit(c), points, why: whyWithRivals(gameType, p.config, seen, p, best, myBrand, spend) };
+  if (brand) { if (roundNo) review.reference = plan.reference.rounds[roundNo - 1]; } else {
+    const b = benchmarks('oligopoly', p.config, plan.rivals.length + 1);
+    Object.assign(review, { nash_price: b.nash_price, joint_price: b.joint_price });
+  }
+  const next = last ? null : roundNo + 1;
+  return { state, decision: d, result, review, hint: hintFor(gameType, c, seen, p.result, best), finished: last, round_no: next,
+    info: next === null ? null : publicInfo(gameType, plan, next, state.engine), score: soloScore(gameType, rawConfig, state) };
+}
+
+/** The best choice against what the rivals really charged, in words and this round's numbers. */
+function whyWithRivals(gameType, c, info, p, best, myBrand, spend) {
+  const units = c.product_plural || 'units';
+  const prices = p.rivals.filter((r) => r.price !== null).map((r) => r.price);
+  const avg = prices.reduce((s, x) => s + x, 0) / Math.max(1, prices.length);
+  const lead = `Your rivals charged ${usd(avg)} on average.`;
+  if (!best.participate) return `${lead} No price would have covered your avoidable costs, so staying closed (${usd(sitOutProfit(c))}) was best.`;
+  const look = outlook(gameType, c, info.buyers, p.rivals, myBrand);
+  const at = (price) => { const q = look.customers(price); return { q, profit: round2(q * price - variableCost(q, c) - c.fixed_cost - spend) }; };
+  const lo = at(round2(best.price - 1)), hi = at(round2(best.price + 1));
+  return `${lead}${gameType === 'monopolistic' ? ' With the brand strength you had,' : ''} ${gameType === 'monopolistic' ? 'the' : 'The'} best was ${usd(best.price)}, selling ${best.quantity} ${units} for a profit of ${usd(best.profit)}. Charging $1 less would have sold ${lo.q}, for ${usd(lo.profit)}. Charging $1 more would have sold ${hi.q}, for ${usd(hi.profit)}.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -343,6 +419,16 @@ export function hintFor(gameType, c, info, p, best) {
     if (p.price < info.market_price - 0.005) return 'You priced below the market price. You would have sold everything at the market price too.';
     return p.produced < best.quantity ? `One more of your ${units} would have cost less to make than it sells for. Compare marginal cost with the price.`
       : `Your last ${units} cost more to make than they sold for. Compare marginal cost with the price.`;
+  }
+  if (hasRivals(gameType)) {
+    if (gameType === 'monopolistic') {
+      const missed = (p.demand ?? p.sold) - p.sold;
+      if (p.unsold > 0.1 * p.produced) return `You made ${p.unsold} more ${units} than customers wanted. Unsold ${units} still cost you.`;
+      if (missed > 0.1 * (p.demand || 1)) return `You ran out: ${missed} more customers wanted your ${units}.`;
+    }
+    if (Math.abs(p.price - best.price) < 0.255) return 'Your price was close to the best one.';
+    return p.price > best.price ? `Your price was too high. A lower one would have won enough extra customers to pay for itself.`
+      : `Your price was too low. You sold more, but earned less on each ${c.product || 'unit'}, and the last ones cost more to make.`;
   }
   if (p.unsold > 0) return `You made more than buyers wanted at your price. Unsold ${units} still cost you.`;
   const canCharge = (info.demand_a - p.sold) / info.demand_b;
