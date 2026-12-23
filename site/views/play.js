@@ -1,14 +1,16 @@
-import { html, store, setState, setUi, on, toast, rerender, plural } from '../lib/dom.js';
+import { html, store, setState, setUi, on, toast, announce, rerender, plural } from '../lib/dom.js';
 import { rpc, watchSession } from '../lib/api.js';
 import { GAME_LABELS, GAME_INFO, quizFor, normalizeConfig } from '../lib/games.js';
-import { syncClock } from '../app.js';
+import { syncClock, focusHeading } from '../app.js';
+import { isSelfPaced } from '../lib/engine.js';
 import { statusChip } from './student.js';
-import { decisionPanel, lastResult, historyBlock, publicBlock, finalBlock, stageLabel, roundsTotal } from './panels.js';
+import { decisionPanel, lastResult, historyBlock, publicBlock, finalBlock, stageLabel, roundsTotal, spokenResult } from './panels.js';
+import { renderSolo, soloTitle, assignmentFacts, submitSolo } from './solo.js';
 import { renderLab } from './lab.js';
-import { demoSubmit, demoPass } from '../lib/demo.js';
+import { demoSubmit, demoPass, soloDemoJoin } from '../lib/demo.js';
 import { startChatPolling, stopChatPolling, commonsLoaded } from './commons.js';
 import { scene } from './scenes.js';
-import { dueText } from '../lib/due.js';
+import { dueText, fmtDue } from '../lib/due.js';
 
 let stopWatch = null;
 let currentId = null;
@@ -17,7 +19,7 @@ let loading = false, again = false;
 export function enterPlay(id) {
   currentId = id;
   setState({ game: null });
-  store.ui.quiz = null; store.ui.preview = null; store.ui.pg = null; store.ui.peek = null;
+  store.ui.quiz = null; store.ui.preview = null; store.ui.pg = null; store.ui.peek = null; store.ui.soloMoved = null; store.ui.lab = null;
   load();
   stopWatch = watchSession(id, { onChange: load, onSaved: savedElsewhere });
   startChatPolling();
@@ -38,8 +40,11 @@ async function load() {
   loading = true;
   try {
     const id = currentId;
+    const asked = Date.now();
     const g = await rpc('get_state', { p_session: id });
     if (id !== currentId) return;
+    // A round was played while this answer was on its way, so it is out of date: ask again.
+    if (g.solo && (store.ui.soloActAt || 0) >= asked) { again = true; return; }
     if (g.joined && g.session?.game_type === 'pd_tournament' && g.session.status === 'running') {
       g.tprogress = await rpc('tournament_progress', { p_session: id }).catch(() => null);
     }
@@ -48,6 +53,7 @@ async function load() {
     const stageKey = g.session ? `${g.session.round_no}:${g.session.stage}:${g.session.status}` : '';
     if (prev && prev._stageKey !== stageKey) { store.ui.preview = null; store.ui.pg = null; }
     g._stageKey = stageKey;
+    if (prev?.session && !g.solo && prev._stageKey !== stageKey) roundChanged(prev, g);
     setState({ game: g });
     commonsLoaded(g);
   } catch (e) {
@@ -63,43 +69,77 @@ async function load() {
 }
 export const reloadGame = load;
 
+// A new round or stage: say what happened in one short message, and move to the heading unless the person is typing.
+function roundChanged(prev, g) {
+  const s = g.session;
+  const r = g.results?.[g.results.length - 1];
+  const fresh = r && r.round_no !== prev.results?.[prev.results.length - 1]?.round_no && s.game_type !== 'costs';
+  const now = s.status === 'finished' ? 'The game is over.' : s.status === 'paused' ? 'The game is paused.'
+    : s.round_no !== prev.session.round_no && s.stage ? `Round ${s.round_no} is open.` : s.stage ? `${stageLabel(s, g)}.` : '';
+  announce(`${fresh ? `Round ${r.round_no} result: ${spokenResult(s.game_type, r)} ` : ''}${now}`);
+  const typing = document.activeElement?.matches?.('input, textarea, select');
+  if (!typing && (s.round_no !== prev.session.round_no || s.status !== prev.session.status)) focusHeading();
+}
+
+/** "Monopoly, round 3 of 8" */
+export function playTitle() {
+  const g = store.game;
+  if (!g?.session) return '';
+  const s = g.session;
+  const cfg = normalizeConfig(s.game_type, s.config);
+  if (!g.joined || s.status === 'finished') return s.title;
+  if (!g.me?.passed_check) return `${s.title}: quick check`;
+  if (g.solo) return soloTitle(g, cfg);
+  const total = roundsTotal(s.game_type, cfg);
+  return s.round_no > 0 && s.game_type !== 'costs' && s.stage !== 'writing' ? `${s.title}, round ${s.round_no}${total ? ` of ${total}` : ''}` : s.title;
+}
+
 // ---------------------------------------------------------------------------
 
 export function renderPlay() {
   const g = store.game;
-  if (!g) return html`<main class="page"><p class="muted">Loading game…</p></main>`;
-  if (g.error) return html`<main class="page narrow"><h1>Can't open this game</h1><p>${g.error}</p><p><a href="#/">Back to your classes</a></p></main>`;
+  if (!g) return html`<main id="main" tabindex="-1" class="page"><p class="muted">Loading game…</p></main>`;
+  if (g.error) return html`<main id="main" tabindex="-1" class="page narrow"><h1>Can't open this game</h1><p>${g.error}</p><p><a href="#/">Back to your classes</a></p></main>`;
   if (g.needsClass) return joinClassPage(g.needsClass);
   const s = g.session;
   const cfg = normalizeConfig(s.game_type, s.config);
-  return html`<main class="page play gt-${s.game_type}">
-    ${g.demo ? html`<a class="back" href="#/demo">← All demos</a>
+  return html`<main id="main" tabindex="-1" class="page play gt-${s.game_type}">
+    ${g.trial ? html`<a class="back" href="${g.back}">← Back</a>
+      <div class="demo-banner"><span>${g.note || 'Demo of an assignment. It works like the real one, but nothing is sent or saved.'}</span>
+        <button class="link" data-action="trial-restart">Start over</button></div>`
+      : g.demo ? html`<a class="back" href="#/demo">← All demos</a>
       <div class="demo-banner"><span>Demo: you're playing against computer players. There's no timer and nothing is saved.</span>
         <button class="link" data-action="demo-restart">Start over</button></div>
       ${s.game_type === 'commons' ? html`<div class="presets demo-variant"><span class="small muted">Version:</span>
         <button class="${cfg.variant !== 'simple' ? 'chosen' : ''}" data-action="demo-variant" data-variant="fishery">Fishery: choose how many fish to catch</button>
         <button class="${cfg.variant === 'simple' ? 'chosen' : ''}" data-action="demo-variant" data-variant="simple">Simple: extract or wait</button>
         <p class="small muted">Switching starts the demo over.</p></div>` : ''}` : html`<a class="back" href="#/">← ${s.class_name}</a>`}
-    ${s.closes_at && s.status !== 'finished' && !g.demo ? dueBanner(s.closes_at) : ''}
+    ${s.closes_at && s.status !== 'finished' && !g.demo ? dueBanner(g) : ''}
     ${!g.joined ? intro(g, cfg)
       : s.status === 'finished' ? finished(g, cfg)
       : !g.me.passed_check ? quiz(g, cfg)
+      : g.solo ? renderSolo(g, cfg)
       : s.status === 'lobby' ? lobby(g, cfg)
       : s.team_mode === 'teams' && !g.me.team_id ? lateTeams(g)
       : live(g, cfg)}
   </main>`;
 }
 
-function dueBanner(iso) {
+const AT_DUE = {
+  costs: "If you haven't submitted by then, your saved work is scored as it stands.",
+  pd_tournament: 'Submit your strategy before then. A draft does not count.',
+};
+function dueBanner(g) {
+  const iso = g.session.closes_at;
   const left = new Date(iso).getTime() - Date.now();
   const soon = left > 0 && left < 864e5;
   return html`<p class="due-banner ${left <= 0 ? 'past' : soon ? 'soon' : ''}">${left <= 0
-    ? 'The due date has passed. This assignment is closing.'
-    : html`<strong>${dueText(iso)}</strong>${soon ? ' (less than a day left)' : ''}. If you haven't submitted by then, your saved work is scored as it stands.`}</p>`;
+    ? html`The due date (${fmtDue(iso)}) has passed. ${g.session.game_type === 'pd_tournament' ? 'Your instructor will run the tournament.' : 'This assignment is closed for you.'}`
+    : html`<strong>${dueText(iso)}</strong>${g.session.extended ? ' (your extension)' : ''}${soon ? ' (less than a day left)' : ''}. ${g.solo ? 'Rounds you have not played by then earn 0.' : AT_DUE[g.session.game_type] || ''}`}</p>`;
 }
 
 function joinClassPage(h) {
-  return html`<main class="page narrow join-first">
+  return html`<main id="main" tabindex="-1" class="page narrow join-first">
     <h1>Join the class first</h1>
     <p class="lede">This game is part of <strong>${h.class_name}</strong>${h.instructor ? html` (${h.instructor})` : ''}. Enter the class code from your instructor to join the class, then you'll go straight to the game.</p>
     <form class="card stack" data-action="join-class-for-game">
@@ -129,21 +169,29 @@ function rulesList(s, cfg) {
 
 function intro(g, cfg) {
   const s = g.session;
-  const selfPaced = s.game_type === 'costs' && cfg.pace === 'self';
-  const canJoin = s.status === 'lobby' || (s.status !== 'finished' && (s.team_mode === 'teams' || selfPaced));
+  const selfPaced = isSelfPaced(s.game_type, cfg);
+  const writing = s.game_type === 'pd_tournament' && s.stage === 'writing'; // a tournament takes late joiners while strategies are written
+  const late = s.open_for_me === false && s.status !== 'lobby' && s.status !== 'finished';
+  const canJoin = s.status === 'lobby' || (s.status !== 'finished' && !late && (s.team_mode === 'teams' || selfPaced || writing));
   return html`<section class="intro">
     ${scene(s.game_type, cfg)}
     ${!s.title.startsWith(GAME_LABELS[s.game_type]) ? html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>` : ''}
     <h1>${s.title}</h1>
-    ${statusChip(s.status)}
+    ${selfPaced ? '' : statusChip(s.status)}
     <p class="lede">${GAME_INFO[s.game_type].short}</p>
+    ${selfPaced ? assignmentFacts(g, cfg) : ''}
+    ${selfPaced ? html`<h2>How the game works</h2>` : ''}
     ${rulesList(s, cfg)}
-    ${canJoin ? html`<button class="primary big" data-action="join-session">${selfPaced ? 'Start' : 'Join this game'}</button>`
+    ${canJoin ? html`<button class="primary big" data-action="join-session">${selfPaced ? 'Continue to the quick check' : 'Join this game'}</button>`
+      : late ? html`<p class="muted">The due date has passed. Ask your instructor if you need more time.</p>`
       : s.status === 'finished' ? html`<p class="muted">This game has finished.</p>`
       : html`<p class="muted">This game has already started. Wait for the next one.</p>`}
   </section>`;
 }
-on('join-session', async () => { await rpc('join_session', { p_session: currentId }); await load(); });
+on('join-session', async () => {
+  if (store.game?.trial) { soloDemoJoin(); focusHeading(); return; }
+  await rpc('join_session', { p_session: currentId }); await load(); focusHeading();
+});
 
 // ---------------------------------------------------------------------------
 // Comprehension check
@@ -167,7 +215,7 @@ function quiz(g, cfg) {
         return html`<fieldset class="q ${mark || ''}">
           <legend>${item.q}</legend>
           ${item.options.map((o) => html`<label class="opt"><input type="radio" name="q${i}" value="${o}" ${chosen === o ? 'checked' : ''} data-change="quiz-pick" data-i="${i}" required> <span>${o}</span></label>`)}
-          ${wrong ? html`<p class="feedback">Not quite. Re-read the rules above and try again.</p>` : ''}
+          ${wrong ? html`<p class="feedback">Not quite. Re-read the rules above and try again.</p>` : mark === 'right' ? html`<p class="feedback ok">Correct.</p>` : ''}
         </fieldset>`;
       })}
       <button class="primary" type="submit">Check answers</button>
@@ -185,9 +233,14 @@ on('check-quiz', async () => {
   const qz = store.ui.quiz;
   qz.items.forEach((item, i) => { qz.marks[i] = qz.answers[i] === item.answer ? 'right' : 'wrong'; });
   const ok = qz.items.every((item, i) => qz.answers[i] === item.answer);
-  if (ok && store.game?.demo) { demoPass(); toast('All correct. You are in.'); return; }
-  if (ok) { await rpc('pass_check', { p_session: currentId }); toast('All correct. You are in.'); await load(); }
-  else rerender();
+  if (ok && store.game?.demo) { demoPass(); toast('All correct. You are in.'); focusHeading(); return; }
+  if (ok) { await rpc('pass_check', { p_session: currentId }); toast('All correct. You are in.'); await load(); focusHeading(); }
+  else {
+    rerender();
+    const n = qz.items.filter((_, i) => qz.marks[i] === 'wrong').length;
+    announce(`${n} of ${qz.items.length} answers ${n === 1 ? 'is' : 'are'} not right yet. Your other answers are kept.`);
+    requestAnimationFrame(() => document.querySelector('.q.wrong input')?.focus());
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -282,7 +335,7 @@ function live(g, cfg) {
       <section class="live-head">
         <div class="lh-title">${!s.title.startsWith(GAME_LABELS[s.game_type]) ? html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>` : ''}<h1>${s.title}</h1></div>
       </section>
-      ${timerBar(s)}
+      ${isSelfPaced(s.game_type, cfg) ? '' : timerBar(s)}
       ${s.team_mode === 'teams' && g.team ? html`<div class="teamstrip"><strong>${g.team.name}</strong>
         <span>${g.team.members.map((m) => m.name).join(', ')} · anyone can edit</span></div>` : ''}
       ${s.status === 'paused' ? html`<p class="note">The game is paused. Your saved work stays in.</p>` : ''}
@@ -302,7 +355,7 @@ function live(g, cfg) {
       <span>${g.me.is_captain ? 'You are captain this round' : `Captain this round: ${g.me.captain_name || '–'}`}</span></div>` : ''}
     <div class="live-grid">
       <div class="col-main">
-        <section class="decide card" aria-live="polite">
+        <section class="decide card">
           <h2>${stageLabel(s, g)}</h2>
           ${decisionPanel(g, cfg)}
         </section>
@@ -330,10 +383,16 @@ function finished(g, cfg) {
 // ---------------------------------------------------------------------------
 // Submitting decisions
 
-on('demo-skip-check', () => demoPass());
+on('demo-skip-check', () => { demoPass(); focusHeading(); });
 
 export async function submit(payload, message = 'Decision saved. You can change it until time runs out.') {
-  if (store.game?.demo) { demoSubmit(payload); return; }
+  if (store.game?.solo) { await submitSolo(payload); return; }
+  if (store.game?.demo) {
+    const before = store.game;
+    demoSubmit(payload);
+    if (store.game.session.round_no !== before.session.round_no || store.game.session.status !== before.session.status) roundChanged(before, store.game);
+    return;
+  }
   await rpc('submit_decision', { p_session: currentId, p_payload: payload });
   toast(message);
   await load();

@@ -76,6 +76,13 @@ export function productionLines(c) {
   ];
 }
 
+// Plain definitions of the terms an assignment uses
+const soloTerms = (c) => [
+  `Profit is what you earn from sales minus all your costs.`,
+  `Marginal cost is what one more ${c.product} costs you to make. Marginal revenue is what one more ${c.product} adds to your sales.`,
+  'Sitting out means closing for the round. You make and sell nothing, and you still pay the rent.',
+];
+
 export const GAME_INFO = {
   competitive: {
     short: 'Many firms sell an identical product. Each round you post a price and choose how much to produce.',
@@ -90,6 +97,7 @@ export const GAME_INFO = {
         'If your price is above the market price, buyers go elsewhere and you sell only a small share, less the further above you are.',
       ]),
       ...productionLines(c),
+      ...(c.pace === 'self' ? soloTerms(c) : []),
     ],
   },
   monopolistic: {
@@ -116,9 +124,12 @@ export const GAME_INFO = {
     short: 'You are the only seller. You see the demand curve and choose price and quantity.',
     rules: (c) => [
       `You run the only ${c.business} in town, so the whole demand curve is yours.`,
-      `Buyers want Q = ${c.demand_a} − ${c.demand_b} × P ${c.product_plural} at price P.`,
+      ...(c.pace === 'self' ? [
+        `Each round has its own demand curve. It looks like Q = ${c.demand_a} − ${c.demand_b} × P, with different numbers. Q is how many ${c.product_plural} buyers want at price P.`,
+      ] : [`Buyers want Q = ${c.demand_a} − ${c.demand_b} × P ${c.product_plural} at price P.`]),
       `Each round choose a price and how many ${c.product_plural} to make. You sell the smaller of what you make and what buyers want at your price.`,
       ...productionLines(c),
+      ...(c.pace === 'self' ? soloTerms(c) : []),
     ],
   },
   pd_live: {
@@ -133,7 +144,7 @@ export const GAME_INFO = {
   pd_tournament: {
     short: "Describe a prisoner's dilemma strategy in plain English, test it, and enter it in a round-robin tournament.",
     rules: (c) => [
-      'With your team, describe a strategy in plain English. An AI translator turns it into something the computer can play.',
+      `${c.team_mode === 'teams' ? 'With your team, describe' : 'Describe'} a strategy in plain English. An AI translator turns it into something the computer can play.`,
       'Check the AI\'s plain-English explanation and the practice matches to make sure it does exactly what you meant.',
       `In the tournament every strategy plays every other strategy. Each match lasts ${c.min_rounds}–${c.max_rounds} rounds and strategies cannot know which round is last.`,
       `Payoffs per round: both cooperate ${c.payoff_R} each, both defect ${c.payoff_P} each, defect vs cooperate ${c.payoff_T} vs ${c.payoff_S}.`,
@@ -205,6 +216,7 @@ export const GAME_INFO = {
       'Scoring: at each price, how close your profit comes to the best possible (0% = the worst choice at that price, 100% = the best). Your score is the average over all prices.',
       c.pace === 'self'
         ? (c.attempts === 'one' ? 'Work at your own pace; your work saves as you go. When you are done, submit once to be scored.'
+          : c.attempts === 'set' ? `Work at your own pace; your work saves as you go. You can submit up to ${c.attempts_n} times, and your best score counts.`
           : 'Work at your own pace; your work saves as you go. Submit to see your score, then improve and submit again as often as you like: your best score counts.')
         : c.round_seconds ? `You have ${Math.round(c.round_seconds / 60)} minutes.` : 'Your instructor ends the game when time is up.',
     ],
@@ -222,6 +234,24 @@ const S = (key, label, type, help, extra = {}) => ({ key, label, type, help, ...
 const teamSettings = [
   S('team_mode', 'Play as', 'select', 'Teams share one firm; a rotating captain submits each round.', { options: [['individual', 'Individuals'], ['teams', 'Teams']] }),
   S('team_size', 'Max team size', 'number', 'Students create, join and name their own teams.', { min: 1, max: 8, step: 1, showIf: (c) => c.team_mode === 'teams' }),
+];
+// Assignment settings, shown for every game that can be one
+const live = (c) => c.pace !== 'self';
+const self = (c) => c.pace === 'self';
+const onlyLive = (list) => list.map((s) => ({ ...s, showIf: (c) => live(c) && (!s.showIf || s.showIf(c)) }));
+const pace = (help) => S('pace', 'How it runs', 'select', help, { options: [['live', 'Live in class'], ['self', 'Assignment: any time, on their own']] });
+const attemptSettings = [
+  S('attempts', 'Attempts', 'select', 'The best score counts. Best answers are shown once a student has no attempts left, or when the assignment closes.',
+    { options: [['one', 'One'], ['set', 'A set number'], ['unlimited', 'Unlimited']], showIf: self }),
+  S('attempts_n', 'How many attempts', 'number', '', { min: 2, max: 50, step: 1, showIf: (c) => self(c) && c.attempts === 'set' }),
+];
+const soloSettings = [
+  pace('Assignment: it opens as soon as you create it. Each student plays alone, at their own pace, with no timer.'),
+  S('rounds', 'Rounds', 'number', 'Scored rounds, from 3 to 30.', { min: 3, max: 30, step: 1, showIf: self }),
+  ...attemptSettings,
+  S('grade_by', 'Grade by', 'select', 'Performance: how close profit is to the best possible. Completion: finishing every round earns 100.',
+    { options: [['performance', 'Performance'], ['completion', 'Completion']], showIf: self }),
+  S('practice', 'Practice round first (not scored)', 'bool', '', { showIf: self }),
 ];
 const marketTiming = [
   S('rounds', 'Rounds', 'number', '', { min: 1, max: 50, step: 1 }),
@@ -249,13 +279,13 @@ const display = [
   S('reveal_at_end', "Reveal everyone's decisions when the game ends", 'bool', ''),
 ];
 
-const live = (c) => c.pace !== 'self';
 const std = (c) => c.level !== 'easy';
 const costSettings = [
   S('pace', 'How it runs', 'select', 'Self-paced: opens as soon as you create it (no Start button). Students join any time, work on their own and submit to be scored. You close it when you are done.',
     { options: [['live', 'Live in class: you start and end it'], ['self', 'Self-paced: assignment or practice']] }),
   S('attempts', 'Submissions', 'select', 'One: students see the full answer after submitting. Unlimited: they see which prices they got right and can try again; their best score counts and the answer key appears when you close the game.',
-    { options: [['unlimited', 'Unlimited (practice)'], ['one', 'One (assignment)']], showIf: (c) => c.pace === 'self' }),
+    { options: [['unlimited', 'Unlimited (practice)'], ['one', 'One (assignment)'], ['set', 'A set number']], showIf: self }),
+  S('attempts_n', 'How many submissions', 'number', '', { min: 2, max: 50, step: 1, showIf: (c) => self(c) && c.attempts === 'set' }),
   S('level', 'Version', 'select', 'Easy: only rent and insurance (fixed) and workers and ingredients (variable). Standard adds costs already paid, a lease you can pause, and income you give up by opening.',
     { options: [['standard', 'Standard'], ['easy', 'Easy: only fixed and variable costs']] }),
   S('team_mode', 'Play as', 'select', 'Anyone on a team can edit the shared worksheet.', { options: [['teams', 'Teams'], ['individual', 'Individuals']], showIf: live }),
@@ -286,18 +316,18 @@ const costSettings = [
 
 export const SETTINGS = {
   costs: costSettings,
-  competitive: [...teamSettings, ...marketTiming, ...costs,
+  competitive: [...soloSettings, ...onlyLive([...teamSettings, ...marketTiming]), ...costs,
     S('demand_a', 'Demand intercept (per firm)', 'number', 'Market demand = number of firms × (a − b × P).', { min: 1, step: 5 }),
     S('demand_b', 'Demand slope (per firm)', 'number', '', { min: 0.1, step: 0.5 }),
     S('market_rule', 'How buyers choose', 'select', 'Fixed market price: firms are price takers, as in the textbook; firms priced above it sell little. Cheapest first: buyers go to the lowest prices, so a firm above the going price can still sell if cheaper firms run out (closer to oligopoly).',
-      { options: [['fixed', 'Fixed market price (price takers)'], ['cheapest', 'Cheapest sellers first']] }),
-    S('market_price', 'Market price ($)', 'number', '0 = the competitive equilibrium for these costs and demand.', { min: 0, step: 0.25, showIf: (c) => c.market_rule !== 'cheapest' }),
-    S('price_range', 'Price changes each round by up to ±$', 'number', 'Each round gets a random price in this range around the market price. 0 = the same price every round.', { min: 0, step: 0.5, showIf: (c) => c.market_rule !== 'cheapest' }),
+      { options: [['fixed', 'Fixed market price (price takers)'], ['cheapest', 'Cheapest sellers first']], showIf: live }),
+    S('market_price', 'Market price ($)', 'number', '0 = the competitive equilibrium for these costs and demand.', { min: 0, step: 0.25, showIf: (c) => self(c) || c.market_rule !== 'cheapest' }),
+    S('price_range', 'Price changes each round by up to ±$', 'number', 'Each round gets a random price in this range around the market price. 0 = the same price every round. An assignment also always includes at least one price low enough that sitting out is best.', { min: 0, step: 0.5, showIf: (c) => self(c) || c.market_rule !== 'cheapest' }),
     S('price_step', 'Round prices to the nearest $', 'number', '0.5 gives prices like $7.50, $8.00, $8.50.', { min: 0.05, step: 0.05, showIf: (c) => c.market_rule !== 'cheapest' && Number(c.price_range) > 0 }),
     S('above_market_k', 'How fast sales fall above the market price', 'number', 'Share sold = e^(−k × % above). 30: 2% above sells about 55%, 5% above about 22%, 10% above about 5%.', { min: 1, max: 200, step: 5, showIf: (c) => c.market_rule !== 'cheapest' }),
-    S('price_noise', 'Price perception noise', 'number', 'Small random mixing of near-equal prices (0.02 = ±2%).', { min: 0, max: 0.2, step: 0.01, showIf: (c) => c.market_rule === 'cheapest' }),
+    S('price_noise', 'Price perception noise', 'number', 'Small random mixing of near-equal prices (0.02 = ±2%).', { min: 0, max: 0.2, step: 0.01, showIf: (c) => live(c) && c.market_rule === 'cheapest' }),
     S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1 }), S('max_quantity', 'Highest allowed quantity', 'number', '', { min: 1 }),
-    ...display],
+    ...onlyLive(display)],
   monopolistic: [...teamSettings, ...marketTiming, ...costs,
     S('buyers_per_firm', 'Buyers per firm', 'number', '', { min: 10, step: 10 }),
     S('appeal', 'Product appeal', 'number', 'Higher = more buyers prefer buying over not buying.', { step: 0.1 }),
@@ -319,12 +349,14 @@ export const SETTINGS = {
     S('demand_noise', 'Random demand shocks', 'number', '0.1 ≈ ±10% swings per firm per round.', { min: 0, max: 1, step: 0.05 }),
     S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1 }),
     ...display],
-  monopoly: [...teamSettings, ...marketTiming, ...costs,
+  monopoly: [...soloSettings, ...onlyLive([...teamSettings, ...marketTiming]), ...costs,
     S('demand_a', 'Demand intercept a', 'number', 'Demand: Q = a − b × P (shown to students).', { min: 1, step: 5 }),
     S('demand_b', 'Demand slope b', 'number', '', { min: 0.1, step: 0.5 }),
+    S('demand_a_change', 'Intercept changes between rounds by up to ±%', 'number', 'Each round gets a new demand curve within these limits. Every student gets the same ones. 0 = it never changes.', { min: 0, max: 60, step: 5, showIf: self }),
+    S('demand_b_change', 'Slope changes between rounds by up to ±%', 'number', '', { min: 0, max: 60, step: 5, showIf: self }),
     S('demand_noise', 'Random demand shocks', 'number', '0 = demand is exactly as shown.', { min: 0, max: 0.5, step: 0.05 }),
-    S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1 }), S('max_quantity', 'Highest allowed quantity', 'number', '', { min: 1 }),
-    ...display],
+    S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1, showIf: live }), S('max_quantity', 'Highest allowed quantity', 'number', '', { min: 1, showIf: live }),
+    ...onlyLive(display)],
   pd_live: [...teamSettings,
     S('matches', 'Matches (new random partner each)', 'number', '', { min: 1, max: 20, step: 1 }),
     S('min_rounds', 'Shortest match (rounds)', 'number', 'Each match has a hidden random length in this range.', { min: 1, step: 1 }),
@@ -334,7 +366,11 @@ export const SETTINGS = {
     S('payoff_R', 'Both cooperate (each)', 'number', '', { step: 1 }), S('payoff_P', 'Both defect (each)', 'number', '', { step: 1 }),
     S('payoff_T', 'Defect vs cooperate: defector', 'number', '', { step: 1 }), S('payoff_S', 'Defect vs cooperate: cooperator', 'number', '', { step: 1 }),
     S('leaderboard', 'Leaderboard', 'select', '', { options: [['end', 'Show at the end'], ['live', 'Show after every round'], ['never', 'Never show students']] })],
-  pd_tournament: [...teamSettings,
+  pd_tournament: [
+    pace('Assignment: strategy writing opens as soon as you create it, and each student enters alone. You run the tournament after the due date.'),
+    ...onlyLive(teamSettings),
+    S('grade_by', 'Grade by', 'select', 'Completion: 100 for submitting a strategy that runs, 0 for a draft that was never submitted.', { options: [['points', 'Tournament points'], ['completion', 'Completion']] }),
+    S('rank_bonus', 'Bonus points for first place', 'number', 'Optional. Shrinks evenly to 0 for last place, and appears in its own column.', { min: 0, max: 100, step: 1, showIf: (c) => c.grade_by === 'completion' }),
     S('min_rounds', 'Shortest match (rounds)', 'number', '', { min: 1, step: 1 }), S('max_rounds', 'Longest match (rounds)', 'number', '', { min: 1, step: 1 }),
     S('repeats', 'Times each pair plays', 'number', 'Each repetition uses a new random match length.', { min: 1, max: 10, step: 1 }),
     S('include_house', 'Add 8 computer strategies as extra entrants', 'bool', 'Classic strategies such as Tit for Tat. Students see them only as Computer 1, Computer 2…; you see the real names.'),

@@ -1,12 +1,13 @@
-import { html, store, setState, setUi, on, toast, rerender, plural, confirmed } from '../lib/dom.js';
+import { html, store, setState, setUi, on, toast, rerender, plural, confirmed, fieldFail } from '../lib/dom.js';
 import { rpc } from '../lib/api.js';
 import { GAME_LABELS, GAME_INFO, SETTINGS, defaultsFor, MARKETS, STORIES, COST_STORIES, normalizeConfig } from '../lib/games.js';
-import { benchmarks, costsModel } from '../lib/engine.js';
+import { benchmarks, costsModel, isSelfPaced, isSolo } from '../lib/engine.js';
+import { soloProblem, soloPlan } from '../lib/solo.js';
 import { scene } from './scenes.js';
 import { marginalProduct } from '../lib/engine.js';
 import { go } from '../app.js';
 import { statusChip } from './student.js';
-import { fromLocalInput, defaultDue } from '../lib/due.js';
+import { fromLocalInput, defaultDue, dueText } from '../lib/due.js';
 
 export async function enterTeach() {
   if (!store.me?.is_instructor) return;
@@ -21,7 +22,7 @@ async function loadRoster(id) {
   setUi('roster', () => ({ id, rows }));
 }
 
-const notInstructor = () => html`<main class="page narrow"><h1>Teach</h1>
+const notInstructor = () => html`<main id="main" tabindex="-1" class="page narrow"><h1>Teach</h1>
   ${store.me.instructor_status === 'pending' ? html`<p>Your request for instructor access is waiting for the site admin.</p>`
     : html`<p>You need instructor access to run games.</p><button class="primary" data-action="request-instructor">Request instructor access</button>`}</main>`;
 
@@ -30,9 +31,9 @@ const notInstructor = () => html`<main class="page narrow"><h1>Teach</h1>
 export function renderTeach() {
   if (!store.me.is_instructor) return notInstructor();
   const t = store.teach;
-  if (!t) return html`<main class="page"><p class="muted">Loading…</p></main>`;
+  if (!t) return html`<main id="main" tabindex="-1" class="page"><p class="muted">Loading…</p></main>`;
   const active = t.classes.filter((c) => !c.archived), archived = t.classes.filter((c) => c.archived);
-  return html`<main class="page teach">
+  return html`<main id="main" tabindex="-1" class="page teach">
     <div class="page-head"><h1>Your classes</h1></div>
     ${active.length === 0 ? html`<section class="empty"><h2>Create your first class</h2><p>Students join with a six-letter code. You can limit sign-ups to your school's email domain.</p></section>` : ''}
     ${active.map((c) => classCard(c))}
@@ -47,6 +48,10 @@ export function renderTeach() {
   </main>`;
 }
 
+/** Due date, or the reminder that a tournament is waiting for you. */
+const sessionNote = (s) => (s.ready_to_run ? html` · <strong class="g-ready">Submissions closed: ready to run</strong>`
+  : s.closes_at && s.status !== 'finished' ? html` · <span class="g-due">${dueText(s.closes_at)}</span>` : s.self_paced ? ' · assignment' : '');
+
 function classCard(c) {
   return html`<section class="class-card card" data-key="${c.id}">
     <div class="cc-head">
@@ -55,7 +60,7 @@ function classCard(c) {
       <div class="code-box" title="Class code"><span class="small muted">Class code</span><strong>${c.join_code}</strong></div>
     </div>
     ${c.sessions.length ? html`<ul class="game-list">${c.sessions.slice(0, 8).map((s) => html`<li data-key="${s.id}"><a class="game-row ${s.status} gt-${s.game_type}" href="#/teach/game/${s.id}">
-      <span class="g-title">${s.title}</span><span class="g-type">${GAME_LABELS[s.game_type]} · ${plural(s.players, 'player')}</span>${statusChip(s.status)}</a></li>`)}</ul>
+      <span class="g-title">${s.title}</span><span class="g-type">${GAME_LABELS[s.game_type]} · ${plural(s.players, 'player')}${sessionNote(s)}</span>${statusChip(s.status)}</a></li>`)}</ul>
       ${c.sessions.length > 8 ? html`<p class="small"><a href="#/teach/class/${c.id}">All ${c.sessions.length} games</a></p>` : ''}` : html`<p class="muted">No games yet.</p>`}
     <div class="row"><a class="button primary" href="#/teach/new/${c.id}">New game</a><a class="button" href="#/teach/class/${c.id}">Class page: roster, grades, settings</a></div>
   </section>`;
@@ -75,10 +80,10 @@ const splitDomains = (s) => String(s || '').split(/[,\s]+/).map((x) => x.trim().
 export function renderClass(id) {
   if (!store.me.is_instructor) return notInstructor();
   const c = store.teach?.classes.find((x) => x.id === id);
-  if (!c) return html`<main class="page"><p class="muted">Loading…</p></main>`;
+  if (!c) return html`<main id="main" tabindex="-1" class="page"><p class="muted">Loading…</p></main>`;
   const roster = store.ui.roster?.id === id ? store.ui.roster.rows : null;
   const students = (roster || []).filter((r) => r.user_id !== store.me.id);
-  return html`<main class="page teach">
+  return html`<main id="main" tabindex="-1" class="page teach">
     <a class="back" href="#/teach">← Your classes</a>
     <div class="page-head"><h1>${c.name}</h1><div class="code-box big"><span class="small muted">Class code</span><strong>${c.join_code}</strong></div></div>
     <section class="card">
@@ -93,16 +98,16 @@ export function renderClass(id) {
     <section class="card">
       <div class="row spread"><h2>Students (${roster ? students.length : '…'})</h2>${roster ? html`<button data-action="roster-csv" data-id="${c.id}">Download roster</button>` : ''}</div>
       ${roster === null ? html`<p class="muted">Loading…</p>` : students.length === 0 ? html`<p class="muted">Nobody has joined yet. Share the class code ${c.join_code}.</p>` :
-        html`<div class="scroll"><table class="mini"><thead><tr><th>Name</th><th>Student ID</th><th>Email</th><th></th></tr></thead><tbody>
+        html`<div class="scroll"><table class="mini"><caption class="sr">Students in this class</caption><thead><tr><th scope="col">Name</th><th scope="col">Student ID</th><th scope="col">Email</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
         ${students.map((r) => html`<tr data-key="${r.user_id}"><td>${r.name || '–'}</td><td>${r.student_id || '–'}</td><td>${r.email}</td>
           <td><button class="link danger" data-action="remove-member" data-class="${c.id}" data-user="${r.user_id}" data-name="${r.name || r.email}">Remove</button></td></tr>`)}
         </tbody></table></div>`}
     </section>
     <section class="card"><div class="row spread"><h2>Games (${c.sessions.length})</h2>
         <div class="row">${c.sessions.length ? html`<button data-action="class-grades" data-id="${c.id}">Download all grades (one file)</button>` : ''}<a class="button primary" href="#/teach/new/${c.id}">New game</a></div></div>
-      ${c.sessions.length ? html`<p class="small muted">The grades file has one row per student and one column per game that has started. A blank cell means the student never joined that game.</p>` : html`<p class="muted">No games yet.</p>`}
+      ${c.sessions.length ? html`<p class="small muted">The grades file has one row per student and one column per game that has started. Assignments show a score out of 100. A blank cell means the student never started; 0 means they started but earned nothing.</p>` : html`<p class="muted">No games yet.</p>`}
       <ul class="game-list deletable">${c.sessions.map((s) => html`<li data-key="${s.id}"><a class="game-row ${s.status} gt-${s.game_type}" href="#/teach/game/${s.id}">
-        <span class="g-title">${s.title}</span><span class="g-type">${GAME_LABELS[s.game_type]} · ${plural(s.players, 'player')}</span>${statusChip(s.status)}</a>
+        <span class="g-title">${s.title}</span><span class="g-type">${GAME_LABELS[s.game_type]} · ${plural(s.players, 'player')}${sessionNote(s)}</span>${statusChip(s.status)}</a>
         <button class="link danger g-del" data-action="delete-game-row" data-id="${s.id}" data-class="${c.id}" title="Delete ${s.title}">Delete</button></li>`)}</ul></section>
     <details class="card danger-card"><summary>Delete this class</summary>
       <p>This permanently deletes <strong>${c.name}</strong>, its ${plural(c.sessions.length, 'game')} and every result in them, and removes ${plural(Math.max(0, c.members - 1), 'student')} from it. It cannot be undone.
@@ -156,7 +161,7 @@ on('class-grades', async (el) => {
 on('delete-class', async (form, d) => {
   const c = store.teach.classes.find((x) => x.id === form.dataset.id);
   if (!c) return;
-  if ((d.confirm_name || '').trim().toLowerCase() !== c.name.trim().toLowerCase()) { toast('The name you typed does not match the class name.', 'error'); return; }
+  if ((d.confirm_name || '').trim().toLowerCase() !== c.name.trim().toLowerCase()) throw fieldFail(form.confirm_name, 'The name you typed does not match the class name.');
   await rpc('delete_class', { p_class: c.id });
   toast(`Deleted ${c.name}`);
   go('#/teach');
@@ -176,10 +181,10 @@ const PRESETS = {
 export function renderNewGame(classId) {
   if (!store.me.is_instructor) return notInstructor();
   const c = store.teach?.classes.find((x) => x.id === classId);
-  if (!c) return html`<main class="page"><p class="muted">Loading…</p></main>`;
+  if (!c) return html`<main id="main" tabindex="-1" class="page"><p class="muted">Loading…</p></main>`;
   const ng = store.ui.newGame?.classId === classId ? store.ui.newGame : null;
   if (!ng?.type) {
-    return html`<main class="page teach"><a class="back" href="#/teach">← Your classes</a>
+    return html`<main id="main" tabindex="-1" class="page teach"><a class="back" href="#/teach">← Your classes</a>
       <h1>New game for ${c.name}</h1>
       <h2 class="group-h">Costs and production</h2>
       <div class="type-grid">${typeCard('costs', classId)}</div>
@@ -190,18 +195,18 @@ export function renderNewGame(classId) {
     </main>`;
   }
   const values = ng.values;
-  const selfPaced = ng.type === 'costs' && values.pace === 'self';
-  return html`<main class="page teach"><button class="link back" data-action="ng-back">← Choose a different game</button>
+  const selfPaced = isSelfPaced(ng.type, values);
+  return html`<main id="main" tabindex="-1" class="page teach"><button class="link back" data-action="ng-back">← Choose a different game</button>
     <h1>${GAME_LABELS[ng.type]}</h1><p class="lede">${GAME_INFO[ng.type].short}</p>
     ${MARKETS.includes(ng.type) ? html`<div class="presets"><span class="small muted">Quick setups:</span>${Object.entries(PRESETS).map(([k, p]) =>
       html`<button class="${ng.preset === k ? 'chosen' : ''}" data-action="ng-preset" data-preset="${k}" title="${p.help || ''}">${p.label}</button>`)}
       ${ng.preset && PRESETS[ng.preset].help ? html`<p class="small muted">${PRESETS[ng.preset].help}</p>` : ''}</div>` : ''}
     <form class="card settings" data-action="create-game">
       <label>Title students will see <input name="title" required value="${values.title}" data-input="ng-field"></label>
-      ${MARKETS.includes(ng.type) ? costSummary(ng.type, values) : ''}
+      ${isSolo(ng.type, values) ? soloSummary(ng.type, values) : MARKETS.includes(ng.type) ? costSummary(ng.type, values) : ''}
       ${ng.type === 'costs' ? costsSummary(values) : ''}
       <div class="settings-grid">${SETTINGS[ng.type].filter((s) => !s.showIf || s.showIf(values)).map((s) => field(s, values[s.key]))}</div>
-      ${selfPaced ? dueField(values) : ''}
+      ${selfPaced || ng.type === 'pd_tournament' ? dueField(ng.type, values, selfPaced) : ''}
       <div class="row"><button class="primary big" type="submit">${selfPaced ? 'Create and open it' : 'Create game'}</button></div>
       <p class="small muted">${selfPaced
         ? 'It opens right away. Students find it on their class page, or you can copy a student link from the next page.'
@@ -209,13 +214,37 @@ export function renderNewGame(classId) {
     </form></main>`;
 }
 
-function dueField(values) {
-  const on = values.has_due !== false;
+const hasDue = (values, selfPaced) => values.has_due ?? selfPaced;
+function dueField(type, values, selfPaced) {
+  const on = hasDue(values, selfPaced);
+  const help = type === 'costs' ? 'At the due time it closes itself: unsubmitted saved work is scored and the answer key appears (if you chose to show it).'
+    : type === 'pd_tournament' ? 'At the due time submissions close. The game page then reminds you to run the tournament.'
+    : 'At the due time it closes itself. Unfinished attempts are scored as they stand: rounds not played earn 0.';
   return html`<div class="due-field">
-    <label class="switch wide"><input type="checkbox" name="f_has_due" ${on ? 'checked' : ''} data-change="ng-field"> <span>Close it automatically on a due date</span>
-      <span class="help">At the due time it closes itself: unsubmitted saved work is scored and the answer key appears (if you chose to show it). You can change the date later.</span></label>
+    <label class="switch wide"><input type="checkbox" name="f_has_due" ${on ? 'checked' : ''} data-change="ng-field"> <span>${type === 'pd_tournament' ? 'Close submissions on a due date' : 'Close it automatically on a due date'}</span>
+      <span class="help">${help} You can change the date later, and give one student more time.</span></label>
     ${on ? html`<label for="f_due_at">Due date and time (your time zone)<input id="f_due_at" name="f_due_at" type="datetime-local" value="${values.due_at || defaultDue()}" data-input="ng-field" required></label>` : ''}
   </div>`;
+}
+
+// What an assignment with these settings looks like, or why it can't be graded
+let soloNote = { key: '', html: '' };
+function soloSummary(type, values) {
+  const key = JSON.stringify([type, values]);
+  if (soloNote.key === key) return soloNote.html;
+  const problem = soloProblem(type, values);
+  let out;
+  if (problem) out = html`<div class="error"><strong>This assignment can't be graded yet.</strong> ${problem}</div>`;
+  else {
+    const p = soloPlan(type, values, 1);
+    const c = normalizeConfig(type, { ...values, pace: 'self' });
+    out = html`<div class="note small">Every student gets the same ${type === 'monopoly' ? 'demand curves' : 'market prices'}, and each new attempt has a new set. For example, an attempt could be:
+      ${type === 'monopoly' ? p.rounds.map((r) => `Q = ${r.info.demand_a} − ${r.info.demand_b}P (best: ${r.best.participate ? `${r.best.quantity} at ${'$'}${r.best.price.toFixed(2)}` : 'sit out'})`).join('; ')
+        : p.rounds.map((r) => `${'$'}${r.info.market_price.toFixed(2)} (best: ${r.best.participate ? `make ${r.best.quantity}` : 'sit out'})`).join('; ')}.
+      Playing it takes about ${5 + 2 * c.rounds} minutes.</div>`;
+  }
+  soloNote = { key, html: out };
+  return out;
 }
 
 function costSummary(type, values) {
@@ -243,10 +272,15 @@ function typeCard(t, classId) {
 
 function field(s, v) {
   const id = `f_${s.key}`;
-  if (s.type === 'bool') return html`<label class="switch wide"><input type="checkbox" name="${id}" ${v ? 'checked' : ''} data-change="ng-field"> <span>${s.label}</span>${s.help ? html`<span class="help">${s.help}</span>` : ''}</label>`;
-  if (s.type === 'text') return html`<label for="${id}">${s.label}<input id="${id}" type="text" name="${id}" value="${v ?? ''}" maxlength="${s.maxlength || 40}" data-input="ng-field">${s.help ? html`<span class="help">${s.help}</span>` : ''}</label>`;
-  if (s.type === 'select') return html`<label for="${id}">${s.label}<select id="${id}" name="${id}" data-change="ng-field">${s.options.map(([val, lab]) => html`<option value="${val}" ${String(v) === val ? 'selected' : ''}>${lab}</option>`)}</select>${s.help ? html`<span class="help">${s.help}</span>` : ''}</label>`;
-  return html`<label for="${id}">${s.label}<input id="${id}" type="number" name="${id}" value="${v}" ${s.min !== undefined ? `min="${s.min}"` : ''} ${s.max !== undefined ? `max="${s.max}"` : ''} step="${s.step ?? 'any'}" data-input="ng-field">${s.help ? html`<span class="help">${s.help}</span>` : ''}</label>`;
+  // The help text describes the field instead of being part of its name.
+  const by = s.help ? html`aria-describedby="${id}_help"` : '';
+  const help = s.help ? html`<span class="help" id="${id}_help">${s.help}</span>` : '';
+  const wrap = (input) => html`<div class="field" data-key="${id}"><label for="${id}">${s.label}</label>${input}${help}</div>`;
+  if (s.type === 'bool') return html`<div class="field" data-key="${id}"><label class="switch wide"><input type="checkbox" name="${id}" ${by} ${v ? 'checked' : ''} data-change="ng-field"> <span>${s.label}</span></label>${help}</div>`;
+  if (s.type === 'text') return wrap(html`<input id="${id}" type="text" name="${id}" ${by} value="${v ?? ''}" maxlength="${s.maxlength || 40}" data-input="ng-field">`);
+  if (s.type === 'select') return wrap(html`<select id="${id}" name="${id}" ${by} data-change="ng-field">${s.options.map(([val, lab]) => html`<option value="${val}" ${String(v) === val ? 'selected' : ''}>${lab}</option>`)}</select>`);
+  // Limits only on whole-number fields: with a minimum, browsers also insist on min + n × step for the others.
+  return wrap(html`<input id="${id}" type="number" name="${id}" ${by} value="${v}" ${s.step === 1 && s.min !== undefined ? html`min="${s.min}"` : ''} ${s.step === 1 && s.max !== undefined ? html`max="${s.max}"` : ''} step="${s.step ?? 'any'}" data-input="ng-field">`);
 }
 
 on('ng-type', (el) => {
@@ -257,7 +291,8 @@ on('ng-type', (el) => {
 on('ng-back', () => setUi('newGame', () => null));
 on('ng-preset', (el) => {
   const ng = store.ui.newGame;
-  const base = { title: ng.values.title, ...defaultsFor(ng.type), team_mode: ng.values.team_mode, team_size: ng.values.team_size, rounds: ng.values.rounds, round_seconds: ng.values.round_seconds };
+  const keep = ['title', 'pace', 'attempts', 'attempts_n', 'practice', 'grade_by', 'has_due', 'due_at', 'team_mode', 'team_size', 'rounds', 'round_seconds'];
+  const base = { ...defaultsFor(ng.type), ...Object.fromEntries(keep.filter((k) => k in ng.values).map((k) => [k, ng.values[k]])) };
   setUi('newGame', { preset: el.dataset.preset, values: { ...base, ...PRESETS[el.dataset.preset].patch } });
   for (const i of document.querySelectorAll('.settings input, .settings select')) i.dataset.dirty = '';
 });
@@ -266,6 +301,14 @@ on('ng-field', (el) => {
   const v = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
   const key = el.name.startsWith('f_') ? el.name.slice(2) : el.name;
   ng.values = { ...ng.values, [key]: v };
+  // Switching to an assignment fills in what suits one; every value can still be changed.
+  if (key === 'pace') {
+    const d = defaultsFor(ng.type);
+    if (isSolo(ng.type, ng.values)) ng.values.rounds = 8;
+    else if (d.rounds) ng.values.rounds = d.rounds;
+    if (ng.type === 'pd_tournament') ng.values = { ...ng.values, include_house: v === 'self', grade_by: v === 'self' ? 'completion' : 'points' };
+    for (const i of document.querySelectorAll('.settings input, .settings select')) if (i !== el) i.dataset.dirty = '';
+  }
   const stories = ng.type === 'costs' ? COST_STORIES : STORIES;
   if (key === 'story' && stories[v]) {
     ng.values = { ...ng.values, ...stories[v] };
@@ -276,12 +319,18 @@ on('ng-field', (el) => {
 });
 on('create-game', async () => {
   const ng = store.ui.newGame;
-  const { title, has_due, due_at, ...config } = ng.values;
+  const { title, has_due: _d, due_at, ...config } = ng.values;
   for (const s of SETTINGS[ng.type]) if (s.type === 'number' && config[s.key] === '') delete config[s.key];
-  if (ng.type === 'costs' && config.pace === 'self' && has_due !== false) {
-    const iso = fromLocalInput(document.querySelector('[name="f_due_at"]')?.value || due_at || defaultDue());
-    if (!iso || new Date(iso).getTime() <= Date.now()) { toast('Pick a due date in the future, or turn off the due date.', 'error'); return; }
+  const selfPaced = isSelfPaced(ng.type, config);
+  if ((selfPaced || ng.type === 'pd_tournament') && hasDue(ng.values, selfPaced)) {
+    const input = document.querySelector('[name="f_due_at"]');
+    const iso = fromLocalInput(input?.value || due_at || defaultDue());
+    if (!iso || new Date(iso).getTime() <= Date.now()) throw fieldFail(input, 'Pick a due date in the future, or turn off the due date.');
     config.due_at = iso;
+  }
+  if (isSolo(ng.type, config)) {
+    const problem = soloProblem(ng.type, config);
+    if (problem) throw new Error(problem);
   }
   const r = await rpc('create_session', { p_class: ng.classId, p_game_type: ng.type, p_title: title, p_config: config });
   store.ui.newGame = null;

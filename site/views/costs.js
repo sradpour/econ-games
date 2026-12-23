@@ -1,8 +1,8 @@
 // Costs and the supply curve: a five-step worksheet that ends in a supply schedule.
 // Step order follows the classic cost worksheet: sort the bills → marginal product → FC/VC/TC → averages and MC → supply.
 // Live: a team shares one worksheet in class. Self-paced: individuals submit to be scored. Every table copies into Excel.
-import { html, raw, store, on, rerender, toast, money, num } from '../lib/dom.js';
-import { costsModel, scoreSchedule } from '../lib/engine.js';
+import { html, raw, store, on, rerender, toast, announce, confirmed, money, num } from '../lib/dom.js';
+import { costsModel, scoreSchedule, attemptLimit } from '../lib/engine.js';
 import { costBills, CLOSE_CHOICES, FV_CHOICES } from '../lib/games.js';
 import { lineChart } from '../lib/chart.js';
 import { rpc } from '../lib/api.js';
@@ -108,9 +108,12 @@ const lastResult = (g) => g.results?.[g.results.length - 1];
 function editable(g, c) {
   if (g.solve) return true;
   if (g.session.status !== 'running' || !(g.demo || g.me?.required)) return false;
-  if (selfPaced(c) && modelFor(c).c.attempts === 'one' && (lastResult(g) || cw(g).pending)) return false;
-  return true;
+  if (g.session.open_for_me === false) return false;
+  return !(selfPaced(c) && usedUp(g, c));
 }
+/** Self-paced: how many submissions this student may make (null = unlimited), extensions included, and whether they are used up. */
+const limitOf = (g, c) => (g.session.attempt_limit !== undefined ? g.session.attempt_limit : attemptLimit(modelFor(c).c));
+const usedUp = (g, c) => { const n = limitOf(g, c); return n !== null && Math.max(lastResult(g)?.attempt || 0, cw(g).pending || 0) >= n; };
 
 function schedule(v, c) {
   const out = {};
@@ -177,6 +180,8 @@ on('cw-check', (el) => {
     const r = isRight(k, v[k], ans[k]);
     if (r === null) delete s.marks[k]; else s.marks[k] = r ? 'ok' : 'bad';
   }
+  const marks = st.keys.map((k) => s.marks[k]).filter(Boolean);
+  announce(marks.length ? `Step ${st.n}: ${marks.filter((x) => x === 'ok').length} of ${marks.length} filled answers are right.` : `Step ${st.n}: nothing to check yet.`);
   rerender();
 });
 on('cw-finish-demo', () => {
@@ -190,18 +195,10 @@ on('cw-submit', async (el) => {
   const v = values(g);
   const sch = schedule(v, c);
   const missing = modelFor(c).c.price_list.length - Object.keys(sch).length;
-  if (missing > 0 && !el.dataset.armed) {
-    el.dataset.armed = '1';
-    toast(`${missing} ${missing === 1 ? 'price is' : 'prices are'} still blank (blank counts as closing). Click Submit again to submit anyway.`, 'warn');
-    setTimeout(() => { delete el.dataset.armed; }, 6000);
-    return;
-  }
-  if (modelFor(c).c.attempts === 'one' && !el.dataset.sure) {
-    el.dataset.sure = '1';
-    toast('You can submit only once. Click Submit again to confirm.', 'warn');
-    setTimeout(() => { delete el.dataset.sure; }, 6000);
-    return;
-  }
+  const left = limitOf(g, c) === null ? null : limitOf(g, c) - (lastResult(g)?.attempt || 0);
+  const warn = [missing > 0 ? `${missing} ${missing === 1 ? 'price is' : 'prices are'} still blank. Blank counts as closing.` : '',
+    left === 1 ? 'This is your last submission. You cannot change it afterwards.' : ''].filter(Boolean).join(' ');
+  if (warn && !confirmed(el, warn)) return;
   const s = cw(g);
   const r = await rpc('costs_submit', { p_session: g.session.id, p_payload: { v, schedule: sch } });
   s.local = {}; s.pending = r.attempt;
@@ -233,7 +230,7 @@ function costList(c, v) {
   if (!rows.length && !sunk.length) return html`<p class="small muted">Your cost list appears here as you sort the bills.</p>`;
   return html`<h3>Your cost list</h3>
     <p class="small muted">Built from your answers above (right or wrong). Copy it into Excel to do the calculations in steps 3–5.</p>
-    ${copyable(html`<table class="mini costlist"><thead><tr><th>Item</th><th>Fixed or variable</th>${ez ? '' : html`<th>Still costs you if closed</th>`}<th>Amount ($)</th><th>Per</th></tr></thead>
+    ${copyable(html`<table class="mini costlist"><caption class="sr">Your cost list</caption><thead><tr><th scope="col">Item</th><th scope="col">Fixed or variable</th>${ez ? '' : html`<th scope="col">Still costs you if closed</th>`}<th scope="col">Amount ($)</th><th scope="col">Per</th></tr></thead>
       <tbody>${rows.map(({ b, fv, close }) => html`<tr><td>${b.item}</td><td>${fv ? cap(fv) : '?'}</td>${ez ? '' : html`<td>${close === 'yes' ? 'Yes' : close === 'no' ? 'No' : '?'}</td>`}
         <td data-copy="${b.amount}">${num(b.amount, Number.isInteger(b.amount) ? 0 : 2)}</td><td>${b.per}${b.note ? html` <span class="small muted">(${b.note})</span>` : ''}</td></tr>`)}</tbody></table>`, 'Copy cost list')}
     ${sunk.length ? html`<p class="small muted">Left out as already paid: ${sunk.map((b) => b.item).join(', ')}.</p>` : ''}`;
@@ -260,13 +257,13 @@ export function costsLive(g, c) {
   const cell = (k, opts = {}) => {
     const mark = s.marks[k] || '';
     return html`<span class="cell ${mark}"><input type="text" inputmode="decimal" autocomplete="off" data-k="${k}" data-input="cw-input" value="${v[k] ?? ''}"
-      ${can ? '' : 'disabled'} aria-label="${opts.label || k}" placeholder="${opts.ph || ''}"></span>`;
+      ${can ? '' : 'disabled'} aria-label="${opts.label || k}" placeholder="${opts.ph || ''}">${mark ? html`<span class="mark" role="img" aria-label="${mark === 'ok' ? 'Right' : 'Not right'}"></span>` : ''}</span>`;
   };
   const pick = (k, options, label, disabled = false) => {
     const mark = s.marks[k] || '';
     return html`<span class="cell ${mark}"><select data-k="${k}" data-change="cw-change" ${can && !disabled ? '' : 'disabled'} aria-label="${label}">
       <option value="" ${v[k] === undefined || v[k] === '' ? 'selected' : ''}>${disabled ? '–' : 'Choose…'}</option>
-      ${options.map(([val, lab, copy]) => html`<option value="${val}" ${copy !== undefined ? html`data-copy="${copy}"` : ''} ${String(v[k] ?? '') === String(val) ? 'selected' : ''}>${lab}</option>`)}</select></span>`;
+      ${options.map(([val, lab, copy]) => html`<option value="${val}" ${copy !== undefined ? html`data-copy="${copy}"` : ''} ${String(v[k] ?? '') === String(val) ? 'selected' : ''}>${lab}</option>`)}</select>${mark ? html`<span class="mark" role="img" aria-label="${mark === 'ok' ? 'Right' : 'Not right'}"></span>` : ''}</span>`;
   };
   const bills = costBills(m.c);
   const rowsQ = m.rows.filter((r) => r.q);
@@ -289,7 +286,7 @@ export function costsLive(g, c) {
       <div class="cw-books">
         <div><h3>Bills</h3><ol class="bills">${bills.map((b) => html`<li>${b.text}</li>`)}</ol></div>
         <div><h3>Production table</h3>
-          ${copyable(html`<table class="mini"><thead><tr><th>${cap(c.worker_plural)}</th><th>${cap(c.product_plural)} per ${c.period}</th></tr></thead>
+          ${copyable(html`<table class="mini"><caption class="sr">Production table</caption><thead><tr><th scope="col">${cap(c.worker_plural)}</th><th scope="col">${cap(c.product_plural)} per ${c.period}</th></tr></thead>
           <tbody>${m.rows.map((r) => html`<tr><td>${r.workers}</td><td>${r.q}</td></tr>`)}</tbody></table>`)}
           <p class="small muted">You sell every ${c.product} you make at the market price.</p></div>
       </div>
@@ -298,7 +295,7 @@ export function costsLive(g, c) {
     <details class="card cw-step" open>${head(st[0])}
       <p>${ez ? `Is each bill a fixed cost (the same however many ${c.product_plural} you make) or a variable cost (it goes up as you make more)?`
         : `Before any math: for each bill, does it still cost you if you close for the ${c.period}? And is it fixed (the same however many ${c.product_plural} you make) or variable (it goes up as you make more)? Costs already paid are left out of the decision.`}</p>
-      <div class="scroll"><table class="mini sortbills"><thead><tr><th>#</th><th>Bill</th>${ez ? '' : html`<th>Still costs you if you close?</th>`}<th>Fixed or variable?</th></tr></thead>
+      <div class="scroll"><table class="mini sortbills"><caption class="sr">Sort the bills</caption><thead><tr><th scope="col">#</th><th scope="col">Bill</th>${ez ? '' : html`<th scope="col">Still costs you if you close?</th>`}<th scope="col">Fixed or variable?</th></tr></thead>
         <tbody>${bills.map((b, i) => {
           const sunk = !ez && v[`close:${b.id}`] === 'sunk';
           return html`<tr><td>${i + 1}</td><td class="small">${b.text}</td>
@@ -311,7 +308,7 @@ export function costsLive(g, c) {
 
     <details class="card cw-step" ${filled(st[0].keys) ? 'open' : ''}>${head(st[1])}
       <p>The <strong>marginal product of labor</strong> is how many extra ${c.product_plural} one more ${c.worker} adds: the change in total output from the row above.</p>
-      ${copyable(html`<table class="mini worksheet"><thead><tr><th>${cap(c.worker_plural)}</th><th>${cap(c.product_plural)}</th><th>Marginal product</th></tr></thead>
+      ${copyable(html`<table class="mini worksheet"><caption class="sr">Marginal product worksheet</caption><thead><tr><th scope="col">${cap(c.worker_plural)}</th><th scope="col">${cap(c.product_plural)}</th><th scope="col">Marginal product</th></tr></thead>
       <tbody>${m.rows.map((r) => html`<tr><td>${r.workers}</td><td>${r.q}</td><td>${r.workers ? cell(`mp:${r.workers}`, { label: `Marginal product of ${c.worker} ${r.workers}` }) : '–'}</td></tr>`)}</tbody></table>`)}
       <p class="q-line">Which ${c.worker} adds the most ${c.product_plural}? ${pick('q:top_mp', m.rows.slice(1).map((r) => [r.workers, `${c.worker} number ${r.workers}`]), `Which ${c.worker} adds the most`)}</p>
       <p class="small muted">Notice what happens after that: each extra ${c.worker} adds less than the one before (diminishing marginal product).</p>
@@ -326,7 +323,7 @@ export function costsLive(g, c) {
         <li><strong>Total cost (TC)</strong> = FC + VC.</li>
         ${ez ? '' : html`<li>Leave out anything already paid that you can't get back: it is the same whatever you decide.${fee ? ' Card fees come out of your sales; you\'ll use them in step 5.' : ''}</li>`}
       </ul>
-      ${copyable(html`<table class="mini worksheet"><thead><tr><th>${cap(c.worker_plural)}</th><th>${cap(c.product_plural)}</th><th>FC</th><th>VC</th><th>TC</th></tr></thead>
+      ${copyable(html`<table class="mini worksheet"><caption class="sr">Fixed, variable and total cost worksheet</caption><thead><tr><th scope="col">${cap(c.worker_plural)}</th><th scope="col">${cap(c.product_plural)}</th><th scope="col">FC</th><th scope="col">VC</th><th scope="col">TC</th></tr></thead>
       <tbody>${m.rows.map((r) => html`<tr><td>${r.workers}</td><td>${r.q}</td>${['fc', 'vc', 'tc'].map((k) => html`<td>${cell(`${k}:${r.workers}`, { label: `${k.toUpperCase()} with ${r.workers} ${c.worker_plural}`, ph: '$' })}</td>`)}</tr>`)}</tbody></table>`)}
       <div class="row wrap">${checkBtn(st[2])}</div>
     </details>
@@ -337,7 +334,7 @@ export function costsLive(g, c) {
         <li><strong>Marginal cost</strong> MC = change in TC ÷ change in Q, from the row above: what each extra ${c.product} made by that ${c.worker} costs.</li>
         <li>Round to the cent.</li>
       </ul>
-      ${copyable(html`<table class="mini worksheet"><thead><tr><th>${cap(c.worker_plural)}</th><th>Q</th><th>AVC</th><th>AFC</th><th>ATC</th><th>MC</th></tr></thead>
+      ${copyable(html`<table class="mini worksheet"><caption class="sr">Average and marginal cost worksheet</caption><thead><tr><th scope="col">${cap(c.worker_plural)}</th><th scope="col">Q</th><th scope="col">AVC</th><th scope="col">AFC</th><th scope="col">ATC</th><th scope="col">MC</th></tr></thead>
       <tbody>${rowsQ.map((r) => html`<tr><td>${r.workers}</td><td>${r.q}</td>${['avc', 'afc', 'atc', 'mc'].map((k) => html`<td>${k === 'mc' && r.mc === null ? '–' : cell(`${k}:${r.workers}`, { label: `${k.toUpperCase()} with ${r.workers} ${c.worker_plural}`, ph: '$' })}</td>`)}</tr>`)}</tbody></table>`)}
       <p class="q-line">At what output is average variable cost lowest? ${pick('q:min_avc', rowsQ.map((r) => [r.q, `${r.q} ${c.product_plural}`]), 'Output with the lowest AVC')}</p>
       <p class="q-line">At what output is average total cost lowest? ${pick('q:min_atc', rowsQ.map((r) => [r.q, `${r.q} ${c.product_plural}`]), 'Output with the lowest ATC')}</p>
@@ -352,7 +349,7 @@ export function costsLive(g, c) {
         <li><strong>Open at all?</strong> If the price${fee ? ' you keep' : ''} is below AVC at that output, you lose less by closing: choose 0.</li>
         <li>Not sure? Compare profits directly: profit = price${fee ? ' you keep' : ''} × Q − TC (and −FC if you close).</li>
       </ol>
-      ${copyable(html`<table class="mini worksheet sched"><thead><tr><th>Price</th>${fee ? html`<th>Price you keep</th>` : ''}<th>${cap(c.worker_plural)} to hire</th><th>${cap(c.product_plural)}</th></tr></thead>
+      ${copyable(html`<table class="mini worksheet sched"><caption class="sr">Supply schedule worksheet</caption><thead><tr><th scope="col">Price</th>${fee ? html`<th scope="col">Price you keep</th>` : ''}<th scope="col">${cap(c.worker_plural)} to hire</th><th scope="col">${cap(c.product_plural)}</th></tr></thead>
       <tbody>${m.c.price_list.map((p) => {
         const k = priceKey(p);
         const w = v[`sch:${k}`];
@@ -376,22 +373,23 @@ export function costsLive(g, c) {
 
 function submitButton(g, c) {
   const r = lastResult(g);
-  const one = modelFor(c).c.attempts === 'one';
-  if (!editable(g, c)) return html`<span class="small muted">${one ? 'Submitted. Your score is above.' : ''}</span>`;
-  return html`<button class="primary big" type="button" data-action="cw-submit">${one ? 'Submit for grading' : r ? 'Submit again' : 'Submit and see my score'}</button>
-    <span class="small muted">${one ? 'You can submit once.' : 'You can submit as often as you like; your best score counts.'}</span>`;
+  const n = limitOf(g, c);
+  if (g.session.open_for_me === false) return html`<span class="small muted">The due date has passed.</span>`;
+  if (!editable(g, c)) return html`<span class="small muted">${n === 1 ? 'Submitted. Your score is above.' : n ? `You have used all ${n} submissions. Your score is above.` : ''}</span>`;
+  return html`<button class="primary big" type="button" data-action="cw-submit">${n === 1 ? 'Submit for grading' : r?.attempt ? 'Submit again' : 'Submit and see my score'}</button>
+    <span class="small muted">${n === 1 ? 'You can submit once.' : n ? `Submission ${(r?.attempt || 0) + 1} of ${n}; your best score counts.` : 'You can submit as often as you like; your best score counts.'}</span>`;
 }
 
 function submissionCard(g, c) {
   const r = lastResult(g);
   const s = cw(g);
-  const one = modelFor(c).c.attempts === 'one';
+  const one = usedUp(g, c) || g.session.open_for_me === false; // no more submissions: show the best answers
   const pending = s.pending > (r?.attempt || 0);
   if (!r && !pending) return '';
   if (pending) return html`<section class="card result-card"><h2>Scoring your submission…</h2><p class="muted">This takes a few seconds.</p></section>`;
   return html`<section class="card result-card">
     <h2>${one ? 'Your score' : `Submission ${r.attempt}: ${num(r.score, 1)}%`}</h2>
-    ${one ? html`<p class="score">${num(r.score, 1)}%</p>` : html`<p>Best so far: <strong>${num(r.best_score, 1)}%</strong> · ${r.right} of ${r.per.length} prices exactly right.</p>`}
+    ${one ? html`<p class="score">${num(r.best_score ?? r.score, 1)}%</p>${r.auto ? html`<p class="small">Scored from your saved worksheet when the due date passed.</p>` : r.attempt > 1 ? html`<p class="small">Your best of ${r.attempt} submissions. The table shows the last one.</p>` : ''}` : html`<p>Best so far: <strong>${num(r.best_score, 1)}%</strong> · ${r.right} of ${r.per.length} prices exactly right.</p>`}
     ${one ? perPriceTable(c, r) : practiceTable(c, r)}
     ${one ? '' : html`<p class="small muted">Not 100% yet? Look again at the prices marked ✗, fix your worksheet and submit again. The best answers are shown when your instructor closes the game.</p>`}
   </section>`;
@@ -399,9 +397,9 @@ function submissionCard(g, c) {
 
 // Practice mode: which prices were right, without giving away the best choice.
 function practiceTable(c, r) {
-  return copyable(html`<table class="mini"><thead><tr><th>Price</th><th>Your choice</th><th>Your profit</th><th>Right?</th><th>Points</th></tr></thead>
+  return copyable(html`<table class="mini"><caption class="sr">Your result at each price</caption><thead><tr><th scope="col">Price</th><th scope="col">Your choice</th><th scope="col">Your profit</th><th scope="col">Right?</th><th scope="col">Points</th></tr></thead>
     <tbody>${r.per.map((x) => html`<tr class="${x.lost < 0.005 ? '' : 'miss'}"><td data-copy="${x.price}">${money(x.price, 2)}</td><td data-copy="${x.q}">${x.workers} → ${num(x.q)}</td>
-      <td>${money(x.profit, 2)}</td><td>${x.lost < 0.005 ? html`<span class="pos">✓</span>` : html`<span class="neg">✗</span>`}</td><td>${num(x.points, 1)}%</td></tr>`)}</tbody></table>`);
+      <td>${money(x.profit, 2)}</td><td>${x.lost < 0.005 ? html`<span class="pos">✓ yes</span>` : html`<span class="neg">✗ no</span>`}</td><td>${num(x.points, 1)}%</td></tr>`)}</tbody></table>`);
 }
 
 // ---------------------------------------------------------------------------
@@ -418,7 +416,7 @@ function scheduleChart(c, mine, correct, avg, height = 230) {
 
 function perPriceTable(c, r) {
   const m = modelFor(c);
-  return html`${copyable(html`<table class="mini"><thead><tr><th>Price</th><th>Your choice</th><th>Best</th><th>Your profit</th><th>Best profit</th><th>Points</th></tr></thead>
+  return html`${copyable(html`<table class="mini"><caption class="sr">Your choices and the best choices at each price</caption><thead><tr><th scope="col">Price</th><th scope="col">Your choice</th><th scope="col">Best</th><th scope="col">Your profit</th><th scope="col">Best profit</th><th scope="col">Points</th></tr></thead>
     <tbody>${r.per.map((x) => html`<tr class="${x.lost < 0.005 ? '' : 'miss'}"><td data-copy="${x.price}">${money(x.price, 2)}</td>
       <td data-copy="${x.q}">${x.workers} → ${num(x.q)}${x.given ? '' : html` <span class="small muted">(blank)</span>`}</td><td data-copy="${x.best_q}">${x.best_workers} → ${num(x.best_q)}</td>
       <td class="${x.profit < 0 ? 'neg' : ''}">${money(x.profit, 2)}</td><td>${money(x.best_profit, 2)}</td><td>${x.lost < 0.005 ? html`<span class="pos">100%</span>` : `${num(x.points, 1)}%`}</td></tr>`)}</tbody></table>`)}
@@ -433,16 +431,16 @@ export function answerKey(c, open = false) {
     : b.fv === 'fixed' ? 'Whether to open' : b.id === 'card' ? 'Lowers the price you keep' : 'How many to make (it is in MC)');
   return html`<details class="card" ${open ? 'open' : ''}><summary>Answer key</summary>
     <h3>The bills</h3>
-    ${copyable(html`<table class="mini"><thead><tr><th>Item</th>${ez ? '' : html`<th>Still costs you if closed</th>`}<th>Fixed or variable</th><th>Amount ($)</th><th>Per</th>${ez ? '' : html`<th>Matters for</th>`}</tr></thead>
+    ${copyable(html`<table class="mini"><caption class="sr">The bills, sorted</caption><thead><tr><th scope="col">Item</th>${ez ? '' : html`<th scope="col">Still costs you if closed</th>`}<th scope="col">Fixed or variable</th><th scope="col">Amount ($)</th><th scope="col">Per</th>${ez ? '' : html`<th scope="col">Matters for</th>`}</tr></thead>
       <tbody>${bills.map((b) => html`<tr><td>${b.item}</td>${ez ? '' : html`<td>${b.close === 'sunk' ? 'Already paid' : cap(b.close === 'yes' ? 'yes' : 'no')}</td>`}<td>${b.fv ? cap(b.fv) : '–'}</td>
         <td data-copy="${b.amount}">${num(b.amount, Number.isInteger(b.amount) ? 0 : 2)}</td><td>${b.per}</td>${ez ? '' : html`<td class="small">${role(b)}</td>`}</tr>`)}</tbody></table>`, 'Copy')}
     <h3>The cost table</h3>
     <p class="small muted">FC = rent + insurance = ${money(m.fixed)}. VC = pay for ${c.worker_plural} + ${money(m.perUnit + m.c.energy_cost / m.c.batch_size, 2)} per ${c.product} in inputs${m.opening ? ` + ${money(m.opening)} (lease + income given up) whenever open` : ''}.</p>
-    ${copyable(html`<table class="mini"><thead><tr><th>${cap(c.worker_plural)}</th><th>Q</th><th>MP</th><th>FC</th><th>VC</th><th>TC</th><th>AVC</th><th>AFC</th><th>ATC</th><th>MC</th></tr></thead>
+    ${copyable(html`<table class="mini"><caption class="sr">The cost table</caption><thead><tr><th scope="col">${cap(c.worker_plural)}</th><th scope="col">Q</th><th scope="col">MP</th><th scope="col">FC</th><th scope="col">VC</th><th scope="col">TC</th><th scope="col">AVC</th><th scope="col">AFC</th><th scope="col">ATC</th><th scope="col">MC</th></tr></thead>
       <tbody>${m.rows.map((r) => html`<tr><td>${r.workers}</td><td>${r.q}</td><td>${r.mp ?? '–'}</td><td>${money(r.fc, 2)}</td><td>${money(r.vc, 2)}</td><td>${money(r.tc, 2)}</td>
         <td>${r.q ? money(r.avc, 2) : '–'}</td><td>${r.q ? money(r.afc, 2) : '–'}</td><td>${r.q ? money(r.atc, 2) : '–'}</td><td>${r.mc === null ? '–' : money(r.mc, 2)}</td></tr>`)}</tbody></table>`, 'Copy')}
     <h3>The supply schedule</h3>
-    ${copyable(html`<table class="mini"><thead><tr><th>Price</th>${hasFee(c) ? html`<th>You keep</th>` : ''}<th>${cap(c.worker_plural)}</th><th>${cap(c.product_plural)}</th><th>Profit</th></tr></thead>
+    ${copyable(html`<table class="mini"><caption class="sr">The supply schedule</caption><thead><tr><th scope="col">Price</th>${hasFee(c) ? html`<th scope="col">You keep</th>` : ''}<th scope="col">${cap(c.worker_plural)}</th><th scope="col">${cap(c.product_plural)}</th><th scope="col">Profit</th></tr></thead>
       <tbody>${m.supply.map((x) => html`<tr><td>${money(x.price, 2)}</td>${hasFee(c) ? html`<td>${money(x.price * m.keep, 2)}</td>` : ''}<td>${x.workers}</td><td>${x.q}</td><td class="${x.profit < 0 ? 'neg' : ''}">${money(x.profit, 2)}</td></tr>`)}</tbody></table>`, 'Copy')}
     <p class="small">Below the lowest AVC (${money(Math.min(...m.rows.filter((r) => r.q).map((r) => r.avc)), 2)} per ${c.product}) the ${c.business} closes. Above it, supply follows the rising MC. ${ez ? 'Rent and insurance never change the answer, even when profit is negative.' : 'Rent, insurance and past purchases never change the answer, even when profit is negative.'}</p>
   </details>`;
@@ -464,8 +462,8 @@ export function costsFinal(g, c) {
     ${r ? html`<section class="card"><h2>Your supply schedule vs the best</h2>
       ${pub ? scheduleChart(c, r.per.map((x) => ({ price: x.price, q: x.q })), pub.correct, pub.class_average_q) : ''}
       ${perPriceTable(c, r)}</section>` : ''}
-    ${f?.leaderboard ? html`<section class="card"><h2>Final standings</h2><table class="board"><thead><tr><th>#</th><th>Name</th><th>Score</th></tr></thead><tbody>
-      ${f.leaderboard.map((x) => html`<tr class="${x.name === g.team?.name ? 'me' : ''}"><td>${x.rank}</td><td>${x.name}</td><td>${num(x.total, 1)}%</td></tr>`)}</tbody></table></section>` : ''}
+    ${f?.leaderboard ? html`<section class="card"><h2>Final standings</h2><div class="scroll"><table class="board"><caption class="sr">Final standings</caption><thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Score</th></tr></thead><tbody>
+      ${f.leaderboard.map((x) => html`<tr class="${x.name === g.team?.name ? 'me' : ''}"><td>${x.rank}</td><td>${x.name}</td><td>${num(x.total, 1)}%</td></tr>`)}</tbody></table></div></section>` : ''}
     ${c.show_answers ? answerKey(c) : ''}`;
 }
 
@@ -497,7 +495,7 @@ export function costsInstructor(st, c, teamOf) {
     }).sort((a, b) => (self ? (b.r?.best_score ?? -1) - (a.r?.best_score ?? -1) : 0) || b.sc.score - a.sc.score);
     body = html`<section class="card"><h2>${self ? 'Students' : 'Team progress'}</h2>
       <p class="small muted">Cells right out of each step's total, from each ${who.toLowerCase()}'s saved worksheet.${self ? ' "Best score" counts their submissions; "Saved work" is what their current worksheet would score.' : ' "Score now" is what they would get if you ended the game now.'}</p>
-      ${copyable(html`<table class="mini"><thead><tr><th>${who}</th>${stp.map((x) => html`<th title="${x.title}">Step ${x.n}</th>`)}<th>Prices filled</th><th>${self ? 'Saved work' : 'Score now'}</th>${self ? html`<th>Submissions</th><th>Best score</th>` : ''}</tr></thead>
+      ${copyable(html`<table class="mini"><caption class="sr">Progress on each worksheet step</caption><thead><tr><th scope="col">${who}</th>${stp.map((x) => html`<th scope="col" title="${x.title}">Step ${x.n}</th>`)}<th scope="col">Prices filled</th><th scope="col">${self ? 'Saved work' : 'Score now'}</th>${self ? html`<th scope="col">Submissions</th><th scope="col">Best score</th>` : ''}</tr></thead>
       <tbody>${rows.length ? rows.map((r) => html`<tr data-key="cp-${r.id}"><td>${r.name}</td>${stp.map((x) => html`<td>${stepCell(r.v, x)}</td>`)}<td>${r.sc.filled}/${m.c.price_list.length}</td><td>${dec[r.id] ? `${num(r.sc.score, 1)}%` : '–'}</td>
         ${self ? html`<td>${r.r?.attempt ?? 0}</td><td>${r.r ? html`<strong>${num(r.r.best_score, 1)}%</strong>` : '–'}</td>` : ''}</tr>`)
         : html`<tr><td colspan="${stp.length + (self ? 5 : 3)}" class="muted">${self ? 'Nobody has opened it yet.' : 'Nobody yet.'}</td></tr>`}</tbody></table>`)}</section>`;
@@ -508,12 +506,12 @@ export function costsInstructor(st, c, teamOf) {
     body = html`<div class="stack-cards">
       <section class="card">${pub ? scheduleChart(c, null, pub.correct, pub.class_average_q) : ''}
         ${pub ? html`<p class="small muted">Average score ${num(pub.average_score, 1)}%. Share of ${s.team_mode === 'teams' ? 'teams' : 'students'} exactly right at each price: ${pub.right_share.map((x) => `${money(x.price, 2)} ${Math.round((x.share || 0) * 100)}%`).join(' · ')}</p>` : ''}</section>
-      <section class="card"><h2>Standings</h2><table class="board"><thead><tr><th>#</th><th>${who}</th><th>Score</th><th>Right</th></tr></thead>
+      <section class="card"><h2>Standings</h2><div class="scroll"><table class="board"><caption class="sr">Standings</caption><thead><tr><th scope="col">#</th><th scope="col">${who}</th><th scope="col">Score</th><th scope="col">Right</th></tr></thead>
         <tbody>${list.map((r, i) => html`<tr class="${store.ui.ctlPeek === r.id ? 'peek-open' : ''}" data-key="cs-${r.id}"><td>${i + 1}</td>
           <td><button class="link peek" data-action="ctl-peek" data-id="${r.id}" aria-expanded="${store.ui.ctlPeek === r.id ? 'true' : 'false'}">${r.name}<span class="peek-caret" aria-hidden="true">${store.ui.ctlPeek === r.id ? '▾' : '▸'}</span></button>${r.p.auto && self ? html` <span class="small muted">(not submitted)</span>` : ''}</td>
           <td>${num(r.grade, 1)}%</td><td>${r.p.right}/${r.p.per.length}</td></tr>
           ${store.ui.ctlPeek === r.id ? html`<tr class="peek-row" data-key="csp-${r.id}"><td colspan="4">${self && r.p.attempt > 1 ? html`<p class="small muted">Last of ${r.p.attempt} submissions (${num(r.p.score, 1)}%); best ${num(r.p.best_score, 1)}%.</p>` : ''}${perPriceTable(c, r.p)}
-            ${Object.keys(r.v).length ? html`<p class="small">Worksheet cells right: ${stp.slice(0, 4).map((x) => html`step ${x.n} ${stepCell(r.v, x)} `)}</p>` : ''}</td></tr>` : ''}`)}</tbody></table>
+            ${Object.keys(r.v).length ? html`<p class="small">Worksheet cells right: ${stp.slice(0, 4).map((x) => html`step ${x.n} ${stepCell(r.v, x)} `)}</p>` : ''}</td></tr>` : ''}`)}</tbody></table></div>
         <p class="small muted">Click a name to see that ${who.toLowerCase()}'s schedule and worksheet.</p></section>
     </div>`;
   }
@@ -538,7 +536,7 @@ export function costsSolve(st, c) {
   const g = store.ui.solveG;
   g._costsCfg = c;
   const st5 = steps(c);
-  return html`<main class="page play solve gt-costs">
+  return html`<main id="main" tabindex="-1" class="page play solve gt-costs">
     <a class="back" href="#/teach/game/${s.id}">← Back to the game</a>
     <div class="demo-banner"><span>Teacher screen: work through the problem with your class. Nothing here is saved or seen by students.</span></div>
     <h1>${s.title}: worked solution</h1>

@@ -1,7 +1,7 @@
 // Per-game decision forms, results and charts for the student screen.
 import { html, raw, store, setUi, on, money, num, pct, rerender } from '../lib/dom.js';
 import { variableCost, marginalCost, laborHours, marginalProduct, normalizeConfig, benchmarks } from '../lib/engine.js';
-import { lineChart, sample, barChart } from '../lib/chart.js';
+import { lineChart } from '../lib/chart.js';
 import { serverNow } from '../app.js';
 import { submit } from './play.js';
 import { commonsStageLabel, commonsPanel, commonsLastResult, commonsPublic, commonsHistory } from './commons.js';
@@ -87,7 +87,18 @@ function typicalPrice(g, c) {
   return typicalCache.get(key);
 }
 
+/** One round's outcome in a short sentence, for the status message screen readers hear. */
+export function spokenResult(t, r) {
+  if (MARKET.includes(t)) return `${r.participated === false ? 'you sat out, ' : ''}${r.profit < 0 ? 'loss' : 'profit'} ${money(Math.abs(r.profit ?? 0), Number.isInteger(r.profit) ? 0 : 2)}.`;
+  if (r.bye) return 'you sat out.';
+  if (t === 'commons') return `you earned ${money(r.earnings, 2)}.`;
+  const pts = r.points ?? r.earnings ?? 0;
+  return `you earned ${num(pts, Number.isInteger(pts) ? 0 : 1)} points.`;
+}
+
 function startValues(g, c) {
+  // An assignment round starts blank, so nobody sends last round's numbers by accident.
+  if (g.soloRound !== undefined) return { participate: true, price: g.assignment?.market_price ?? '', quantity: '', branding: 0 };
   const d = g.me.decision;
   if (d) return { participate: d.participate !== false, price: d.price, quantity: d.quantity, branding: d.branding ?? 0 };
   const r = lastRes(g);
@@ -102,7 +113,7 @@ function typicalPriceBox(g, c) {
   if (typical === null) return '';
   if (g.session.game_type === 'competitive' && c.market_rule !== 'cheapest') {
     const unit = c.product || 'unit';
-    const prev = lastPub(g)?.market_price;
+    const prev = g.soloRound !== undefined ? lastRes(g)?.market_price : lastPub(g)?.market_price;
     return html`<div class="typical"><div><span>Market price ${c.price_range > 0 ? 'this round' : `for ${a_an(unit)} ${unit}`}</span><strong>${money(typical, 2)}</strong></div>
       ${c.price_range > 0 && prev != null ? html`<div><span>Last round</span><strong>${money(prev, 2)}</strong></div>` : ''}
       <p class="small muted">Set by the market${c.price_range > 0 ? ' and different each round' : ''}; nothing you do changes it. Price above it and you sell little; price below it and you give money away. Your real choice is how many ${c.product_plural} to make.</p></div>`;
@@ -127,7 +138,7 @@ function marketForm(g, c) {
   return html`
     ${captainNote(g)}
     ${typicalPriceBox(g, c)}
-    <form class="market-form" data-action="submit-market">
+    <form class="market-form" data-action="submit-market" data-key="market-${g.soloRound ?? 'live'}">
       <fieldset ${enabled ? '' : 'disabled'}>
         <label class="switch"><input type="checkbox" name="participate" ${v.participate ? 'checked' : ''} data-input="preview"> <span>Open for business this round</span></label>
         <div class="fields ${p.participate ? '' : 'off'}">
@@ -135,7 +146,7 @@ function marketForm(g, c) {
           ${hasQty ? html`<label>${cap(c.product_plural || 'units')} to make<input name="quantity" type="number" inputmode="numeric" min="0" max="${c.max_quantity}" step="1" value="${v.quantity}" data-input="preview" ${p.participate ? 'required' : ''}></label>` : ''}
           ${t === 'monopolistic' ? html`<label>Branding spend ($)<input name="branding" type="number" inputmode="decimal" min="0" max="${c.max_branding}" step="1" value="${v.branding}" data-input="preview"></label>` : ''}
         </div>
-        <button class="primary big" type="submit">${g.me.decision ? 'Update decision' : 'Submit decision'}</button>
+        <button class="primary big" type="submit">${g.me.decision ? 'Update decision' : g.soloRound === undefined ? 'Submit decision' : g.soloRound === 0 ? 'Submit practice round' : `Submit round ${g.soloRound}`}</button>
       </fieldset>
     </form>
     ${submittedNote(g)}
@@ -180,9 +191,9 @@ function preview(g, c, p) {
     const r = lastRes(g);
     const guesses = [...new Set([r?.sold, 40, 60, 80, 100].filter((x) => Number.isFinite(x) && x > 0))].sort((a, b2) => a - b2);
     return html`<div class="preview"><p class="pv-title">At ${money(price, 2)}, your profit if customers buy…</p>
-      <table class="mini"><thead><tr><th>${cap(unit)} sold</th><th>Revenue</th><th>Cost</th><th>Profit</th></tr></thead><tbody>
+      <div class="scroll"><table class="mini"><caption class="sr">Your profit at this price, by units sold</caption><thead><tr><th scope="col">${cap(unit)} sold</th><th scope="col">Revenue</th><th scope="col">Cost</th><th scope="col">Profit</th></tr></thead><tbody>
       ${guesses.map((n) => { const cost = c.fixed_cost + variableCost(n, c); return html`<tr class="${n === r?.sold ? 'hl' : ''}"><td>${n}${n === r?.sold ? ' (last round)' : ''}</td><td>${money(price * n)}</td><td>${money(cost)}</td><td class="${price * n - cost < 0 ? 'neg' : 'pos'}">${money(price * n - cost)}</td></tr>`; })}
-      </tbody></table></div>`;
+      </tbody></table></div></div>`;
   }
   if (!(q >= 0) || p.quantity === '') return html`<div class="preview muted">Enter a quantity to see what you would earn.</div>`;
   const cost = c.fixed_cost + variableCost(q, c) + b;
@@ -228,12 +239,17 @@ function previewHard(g, c, p) {
 
 function monopolyChart(c, p, hard) {
   const maxQ = c.demand_a;
-  const pts = (f) => sample(f, 0, maxQ, 50);
+  // Whole numbers of units, so the table under the chart reads naturally
+  const step = Math.max(1, Math.round(maxQ / 50));
+  const qs = [...Array.from({ length: Math.ceil(maxQ / step) }, (_, i) => i * step), maxQ];
+  const pts = (f) => qs.map((q) => [q, f(q)]);
   const series = [{ name: 'Demand', color: 'demand', points: pts((q) => Math.max(0, (c.demand_a - q) / c.demand_b)) }];
-  if (!hard) series.push({ name: 'Marginal cost', color: 'supply', points: pts((q) => marginalCost(q, c)).filter(([, y]) => y <= c.max_price * 1.2) });
+  if (!hard) series.push({ name: 'Marginal cost', color: 'supply', dashed: true, points: pts((q) => marginalCost(q, c)).filter(([, y]) => y <= c.max_price * 1.2) });
   const price = Number(p.price), q = Number(p.quantity);
   if (price > 0 && q >= 0 && p.quantity !== '') series.push({ name: 'Your choice', color: 'mark', dots: true, points: [[Math.min(q, maxQ), price]] });
-  return lineChart({ series, xLabel: c.product_plural ? cap(c.product_plural) : 'Quantity', yLabel: 'Price ($)', title: 'Your market' });
+  const units = c.product_plural || 'units';
+  return lineChart({ series, xLabel: cap(units), yLabel: 'Price ($)', title: 'Your market', tableRows: 11, yMax: Math.ceil(Math.max(c.demand_a / c.demand_b, price || 0) / 5) * 5,
+    summary: `The demand line falls from ${money(c.demand_a / c.demand_b, 2)}, where nobody buys, to $0, where buyers want ${num(c.demand_a)} ${units}.${hard ? '' : ` Marginal cost starts at ${money(marginalCost(0, c), 2)} and rises by ${money(c.mc_slope * 10, 2)} for every 10 ${units}.`}` });
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +265,7 @@ function productionBlock(g, c) {
   return html`<details class="costs production">
     <summary>Your ${c.business}: inputs and costs</summary>
     <h3>Your costs</h3>
-    ${copyable(html`<table class="mini costlist"><thead><tr><th>Item</th><th>Fixed or variable</th><th>Still paid if you sit out</th><th>Amount ($)</th><th>Per</th></tr></thead><tbody>
+    ${copyable(html`<table class="mini costlist"><caption class="sr">Your costs</caption><thead><tr><th scope="col">Item</th><th scope="col">Fixed or variable</th><th scope="col">Still paid if you sit out</th><th scope="col">Amount ($)</th><th scope="col">Per</th></tr></thead><tbody>
       <tr><td>Rent</td><td>Fixed</td><td>Yes</td><td data-copy="${rentOf(c)}">${num(rentOf(c), 2)}</td><td>per round</td></tr>
       <tr><td>Equipment and utilities</td><td>Fixed</td><td>No</td><td data-copy="${c.fixed_cost * c.avoidable_share}">${num(c.fixed_cost * c.avoidable_share, 2)}</td><td>per round</td></tr>
       <tr><td>Labor</td><td>Variable</td><td>No</td><td data-copy="${c.wage}">${num(c.wage, 2)}</td><td>per hour</td></tr>
@@ -257,12 +273,12 @@ function productionBlock(g, c) {
     </tbody></table>`, 'Copy cost list')}
     <h3>Production table</h3>
     <p class="small muted">Labor hours needed to make each amount. Each extra hour adds fewer ${c.product_plural} than the last.</p>
-    ${copyable(html`<table class="mini"><thead><tr><th>${cap(c.product_plural)}</th><th>Labor hours needed</th>${hard ? '' : html`<th>Extra ${c.product_plural} per extra hour</th>`}</tr></thead><tbody>
+    ${copyable(html`<table class="mini"><caption class="sr">Production table</caption><thead><tr><th scope="col">${cap(c.product_plural)}</th><th scope="col">Labor hours needed</th>${hard ? '' : html`<th scope="col">Extra ${c.product_plural} per extra hour</th>`}</tr></thead><tbody>
       ${STEPS.map((q, i) => html`<tr><td>${q}</td><td>${num(hoursAt(q, c), 2)}</td>${hard ? '' : html`<td>${i === 0 ? '–' : num(10 / (hoursAt(q, c) - hoursAt(STEPS[i - 1], c)), 2)}</td>`}</tr>`)}
     </tbody></table>`)}
     ${hard ? worksheet(g, c) : html`
       <h3>Cost table</h3>
-      ${copyable(html`<table class="mini"><thead><tr><th>${cap(c.product_plural)}</th><th>Labor cost</th><th>${cap(c.material_name)}</th><th>Fixed cost</th><th>Total cost</th><th>Average cost</th><th>Marginal cost</th></tr></thead><tbody>
+      ${copyable(html`<table class="mini"><caption class="sr">Cost table</caption><thead><tr><th scope="col">${cap(c.product_plural)}</th><th scope="col">Labor cost</th><th scope="col">${cap(c.material_name)}</th><th scope="col">Fixed cost</th><th scope="col">Total cost</th><th scope="col">Average cost</th><th scope="col">Marginal cost</th></tr></thead><tbody>
         ${STEPS.map((q) => { const lab = hoursAt(q, c) * c.wage, m2 = q * mat, tc = c.fixed_cost + lab + m2; return html`<tr><td>${q}</td><td>${money(lab, 2)}</td><td>${money(m2, 2)}</td><td>${money(c.fixed_cost, 2)}</td><td>${money(tc, 2)}</td><td>${q ? money(tc / q, 2) : '–'}</td><td>${money(marginalCost(q, c), 2)}</td></tr>`; })}
       </tbody></table>`)}
       <p class="hint">Marginal cost = wage ÷ extra ${c.product_plural} per hour + ${c.material_name} per ${c.product}. At ${4 * c.productivity_half} ${c.product_plural}: ${money(c.wage, 2)} ÷ ${num(marginalProduct(4 * c.productivity_half, c), 2)} + ${money(mat, 2)} = ${money(marginalCost(4 * c.productivity_half, c), 2)}.</p>`}
@@ -272,9 +288,9 @@ function productionBlock(g, c) {
 function legacyCostTable(c) {
   const qs = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 120, 150];
   return html`<details class="costs"><summary>Your cost table</summary>
-    <table class="mini"><thead><tr><th>Quantity</th><th>Total cost</th><th>Average cost</th><th>Marginal cost</th></tr></thead><tbody>
+    <div class="scroll"><table class="mini"><caption class="sr">Cost table</caption><thead><tr><th scope="col">Quantity</th><th scope="col">Total cost</th><th scope="col">Average cost</th><th scope="col">Marginal cost</th></tr></thead><tbody>
     ${qs.map((q) => { const tc = c.fixed_cost + variableCost(q, c); return html`<tr><td>${q}</td><td>${money(tc)}</td><td>${q ? money(tc / q, 2) : '–'}</td><td>${money(marginalCost(q, c), 2)}</td></tr>`; })}
-    </tbody></table></details>`;
+    </tbody></table></div></details>`;
 }
 
 // Hard-mode worksheet: students fill in costs; Check marks each cell.
@@ -309,7 +325,7 @@ function worksheet(g, c) {
   const total = Object.keys(ws.marks).length;
   return html`<h3>Your cost worksheet</h3>
     <p class="small muted">Fill in your costs from the production table and input prices. Fixed cost is ${money(c.fixed_cost)} (rent + equipment). Marginal cost per unit is the change in total cost from the row above, divided by 10. Your answers are saved on this device.</p>
-    <div class="copyable"><div class="scroll"><table class="mini worksheet"><thead><tr><th>${cap(c.product_plural)}</th><th>Labor hours</th>${WS_COLS.map(([, l]) => html`<th>${l}</th>`)}</tr></thead><tbody>
+    <div class="copyable"><div class="scroll"><table class="mini worksheet"><caption class="sr">Your cost worksheet</caption><thead><tr><th scope="col">${cap(c.product_plural)}</th><th scope="col">Labor hours</th>${WS_COLS.map(([, l]) => html`<th scope="col">${l}</th>`)}</tr></thead><tbody>
       ${WS_ROWS.map((q) => html`<tr><td>${q}</td><td>${num(hoursAt(q, c), 2)}</td>${WS_COLS.map(([k]) => {
         if (k === 'mc' && q === 0) return html`<td>–</td>`;
         const key = `${q}:${k}`;
@@ -375,9 +391,9 @@ export function moveStrip(a, b, la, lb) {
 }
 
 export function payoffMatrix(c) {
-  return html`<table class="matrix" aria-label="Payoffs (you, partner)"><thead><tr><th></th><th>Partner cooperates</th><th>Partner defects</th></tr></thead>
-    <tbody><tr><th>You cooperate</th><td>${c.payoff_R}, ${c.payoff_R}</td><td>${c.payoff_S}, ${c.payoff_T}</td></tr>
-    <tr><th>You defect</th><td>${c.payoff_T}, ${c.payoff_S}</td><td>${c.payoff_P}, ${c.payoff_P}</td></tr></tbody></table>
+  return html`<table class="matrix"><caption class="sr">Payoffs, shown as you, partner</caption><thead><tr><td></td><th scope="col">Partner cooperates</th><th scope="col">Partner defects</th></tr></thead>
+    <tbody><tr><th scope="row">You cooperate</th><td>${c.payoff_R}, ${c.payoff_R}</td><td>${c.payoff_S}, ${c.payoff_T}</td></tr>
+    <tr><th scope="row">You defect</th><td>${c.payoff_T}, ${c.payoff_S}</td><td>${c.payoff_P}, ${c.payoff_P}</td></tr></tbody></table>
     <p class="small muted">Points shown as (you, partner).</p>`;
 }
 
@@ -413,10 +429,10 @@ function punishForm(g, c) {
     <p>You put in <strong>${a.your_contribution}</strong>. Your group's pot was <strong>${a.group_total}</strong>, so you earned <strong>${num(a.base_earnings, 1)}</strong> before deductions.</p>
     <form data-action="submit-punish" class="punish">
       <fieldset ${enabled ? '' : 'disabled'}>
-      <table class="mini"><thead><tr><th>Groupmate</th><th>Put in</th><th>Deduction points</th></tr></thead><tbody>
+      <div class="scroll"><table class="mini"><caption class="sr">Your groupmates and your deduction points</caption><thead><tr><th scope="col">Groupmate</th><th scope="col">Put in</th><th scope="col">Deduction points</th></tr></thead><tbody>
         ${(a.others || []).map((o) => html`<tr><td>Player ${o.label}</td><td>${o.contribution}</td>
           <td><input type="number" name="p_${o.label}" min="0" max="${c.max_punish_points}" step="1" value="${pts[o.label] ?? 0}" data-input="pg-points" aria-label="Points for player ${o.label}"></td></tr>`)}
-      </tbody></table>
+      </tbody></table></div>
       <p class="${used > c.max_punish_points ? 'neg' : ''}">Points used: ${used} of ${c.max_punish_points}. Cost to you: ${num(used * c.punish_cost, 1)}.</p>
       <button class="primary big" type="submit">${g.me.decision ? 'Update' : 'Submit'}</button>
       </fieldset>
@@ -516,8 +532,8 @@ export function lastResult(g, c) {
     body = r.bye ? html`<p>You sat out.</p>` : r.no_offer ? html`<p>No offer was made in time, so both of you got nothing.</p>`
       : html`<p>${r.role === 'proposer' ? `You offered $${r.offer}` : `You were offered $${r.offer}`}${c.variant === 'dictator' ? '' : ` and it was <strong>${r.accepted ? 'accepted' : 'rejected'}</strong>`.replace(/<\/?strong>/g, '')}. You earned <strong>$${r.points}</strong>.</p>`;
   }
-  return html`<section class="card result-card"><h2>Round ${r.round_no} result</h2>${body}
-    <p class="total">Your total: <strong>${MARKET.includes(t) ? money(r.cumulative) : num(r.cumulative, 1)}</strong></p></section>`;
+  return html`<section class="card result-card"><h2>${r.round_no === 0 ? 'Practice round' : `Round ${r.round_no}`} result</h2>${body}
+    ${r.cumulative === undefined ? '' : html`<p class="total">Your total: <strong>${MARKET.includes(t) ? money(r.cumulative, g.soloRound === undefined ? 0 : 2) : num(r.cumulative, 1)}</strong></p>`}</section>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -525,9 +541,9 @@ export function lastResult(g, c) {
 
 function leaderboardTable(rows, myName, money_) {
   if (!rows?.length) return '';
-  return html`<table class="board"><thead><tr><th>#</th><th>Name</th><th>Total</th></tr></thead><tbody>
+  return html`<div class="scroll"><table class="board"><caption class="sr">Leaderboard</caption><thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Total</th></tr></thead><tbody>
     ${rows.map((r) => html`<tr class="${r.name === myName ? 'me' : ''}"><td>${r.rank}</td><td>${r.name}</td><td>${money_ ? money(r.total) : num(r.total, 1)}</td></tr>`)}
-  </tbody></table>`;
+  </tbody></table></div>`;
 }
 
 export function publicBlock(g, c) {
@@ -574,20 +590,20 @@ export function historyBlock(g, c) {
   const rows = g.results.slice().reverse();
   let head, row;
   if (MARKET.includes(t)) {
-    head = html`<tr><th>Round</th><th>Price</th>${t !== 'oligopoly' ? html`<th>Made</th>` : ''}<th>Sold</th><th>Profit</th></tr>`;
+    head = html`<tr><th scope="col">Round</th><th scope="col">Price</th>${t !== 'oligopoly' ? html`<th scope="col">Made</th>` : ''}<th scope="col">Sold</th><th scope="col">Profit</th></tr>`;
     row = (r) => html`<tr><td>${r.round_no}</td><td>${r.participated ? money(r.price, 2) : 'out'}</td>${t !== 'oligopoly' ? html`<td>${num(r.produced)}</td>` : ''}<td>${num(r.sold)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit)}</td></tr>`;
   } else if (t === 'pd_live') {
-    head = html`<tr><th>Round</th><th>Match</th><th>You</th><th>Partner</th><th>Points</th></tr>`;
+    head = html`<tr><th scope="col">Round</th><th scope="col">Match</th><th scope="col">You</th><th scope="col">Partner</th><th scope="col">Points</th></tr>`;
     row = (r) => html`<tr><td>${r.round_no}</td><td>${r.match}</td><td>${r.bye ? '–' : r.you}</td><td>${r.bye ? '–' : r.them}</td><td>${r.points}</td></tr>`;
   } else if (t === 'public_goods') {
-    head = html`<tr><th>Round</th><th>In</th><th>Pot</th><th>Deducted</th><th>Earned</th></tr>`;
+    head = html`<tr><th scope="col">Round</th><th scope="col">In</th><th scope="col">Pot</th><th scope="col">Deducted</th><th scope="col">Earned</th></tr>`;
     row = (r) => html`<tr><td>${r.round_no}</td><td>${r.contribution}</td><td>${r.group_total}</td><td>${r.punishment_round ? num(r.deduction + r.cost_of_punishing, 1) : '–'}</td><td>${num(r.earnings, 1)}</td></tr>`;
   } else {
-    head = html`<tr><th>Round</th><th>Role</th><th>Offer</th><th>Outcome</th><th>Earned</th></tr>`;
+    head = html`<tr><th scope="col">Round</th><th scope="col">Role</th><th scope="col">Offer</th><th scope="col">Outcome</th><th scope="col">Earned</th></tr>`;
     row = (r) => html`<tr><td>${r.round_no}</td><td>${r.role}</td><td>${r.offer ?? '–'}</td><td>${r.bye ? 'sat out' : r.no_offer ? 'no offer' : c.variant === 'dictator' ? '–' : r.accepted ? 'accepted' : 'rejected'}</td><td>$${r.points}</td></tr>`;
   }
   return html`<details class="card history" ${g.results.length <= 6 ? 'open' : ''}><summary>Your rounds</summary>
-    <table class="mini"><thead>${head}</thead><tbody>${rows.map(row)}</tbody></table></details>`;
+    <div class="scroll"><table class="mini"><caption class="sr">Your rounds, newest first</caption><thead>${head}</thead><tbody>${rows.map(row)}</tbody></table></div></details>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -610,7 +626,7 @@ export function finalBlock(g, c) {
     </div>
     ${f?.leaderboard ? html`<section class="card"><h2>Final standings</h2>
       ${canPeek ? html`<p class="small muted">Click a name to see that ${g.session.team_mode === 'teams' ? 'team' : 'firm'}'s choices round by round.</p>` : ''}
-      <table class="board"><thead><tr><th>#</th><th>Name</th><th>Total</th>${f.ranked_by === 'average' ? html`<th>Per round</th>` : ''}</tr></thead><tbody>
+      <div class="scroll"><table class="board"><caption class="sr">Final standings</caption><thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Total</th>${f.ranked_by === 'average' ? html`<th scope="col">Per round</th>` : ''}</tr></thead><tbody>
       ${f.leaderboard.map((r) => {
         const open = canPeek && store.ui.peek === r.name;
         return html`<tr class="${r.name === myName ? 'me' : ''} ${open ? 'peek-open' : ''}" data-key="lb-${r.name}"><td>${r.rank}</td>
@@ -619,7 +635,7 @@ export function finalBlock(g, c) {
           ${open ? html`<tr class="peek-row" data-key="peek-${r.name}"><td colspan="${f.ranked_by === 'average' ? 4 : 3}">
             ${firmHistory(g.all_results.filter((x) => x.team === r.name), t, g.public, r.name === myName ? 'You' : r.name)}</td></tr>` : ''}`;
       })}
-      </tbody></table></section>` : ''}
+      </tbody></table></div></section>` : ''}
     ${g.all_results?.length ? revealed(g, t) : ''}
     ${publicBlock({ ...g, public: g.public.map(({ leaderboard, prices, ...rest }) => rest) }, c)}
     ${historyBlock(g, c)}`;
@@ -642,7 +658,7 @@ export function firmHistory(rows, t, pubs, label) {
     ] });
   const total = rows.reduce((s, r) => s + Number(r.profit || 0), 0);
   return html`<div class="peek-body">${rows.some((r) => r.price !== null && r.price !== undefined) ? raw(chart) : html`<p class="small muted">Sat out every round.</p>`}
-    <div class="scroll"><table class="mini"><thead><tr><th>Round</th><th>Price</th>${t !== 'oligopoly' ? html`<th>Made</th>` : ''}<th>Sold</th>${t === 'monopolistic' ? html`<th>Branding</th>` : ''}<th>Profit</th></tr></thead>
+    <div class="scroll"><table class="mini"><caption class="sr">${label}: choices round by round</caption><thead><tr><th scope="col">Round</th><th scope="col">Price</th>${t !== 'oligopoly' ? html`<th scope="col">Made</th>` : ''}<th scope="col">Sold</th>${t === 'monopolistic' ? html`<th scope="col">Branding</th>` : ''}<th scope="col">Profit</th></tr></thead>
     <tbody>${rows.map((r) => html`<tr><td>${r.round_no}</td><td>${r.price === null || r.price === undefined ? 'sat out' : money(r.price, 2)}</td>${t !== 'oligopoly' ? html`<td>${num(r.produced)}</td>` : ''}<td>${num(r.sold)}</td>${t === 'monopolistic' ? html`<td>${money(r.branding)}</td>` : ''}<td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit)}</td></tr>`)}</tbody>
     <tfoot><tr><td>Total</td><td colspan="${t === 'oligopoly' ? 2 : t === 'monopolistic' ? 4 : 3}"></td><td>${money(total)}</td></tr></tfoot></table></div></div>`;
 }
@@ -651,11 +667,12 @@ function revealed(g, t) {
   const byTeam = {};
   for (const r of g.all_results) (byTeam[r.team] ||= []).push(r);
   const names = Object.keys(byTeam);
-  const palette = ['demand', 'supply', 'ink', 'mark', 'muted'];
   const chart = lineChart({ title: 'Every firm\'s price', xInteger: true, xLabel: 'Round', yLabel: '$', height: 260,
-    series: names.slice(0, 40).map((n, i) => ({ color: n === g.team?.name ? 'supply' : 'muted', points: byTeam[n].map((r) => [r.round_no, r.price]) })) });
+    series: names.slice(0, 40).filter((n) => n !== g.team?.name).map((n) => ({ color: 'muted', dashed: true, points: byTeam[n].map((r) => [r.round_no, r.price]) }))
+      .concat(byTeam[g.team?.name] ? [{ name: 'Your firm', color: 'supply', dots: true, bold: true, points: byTeam[g.team.name].map((r) => [r.round_no, r.price]) }] : []),
+    summary: `Each thin dashed line is one of the other firms; there are ${names.length} firms in all. The full table below has every price.` });
   return html`<section class="card"><h2>What everyone did</h2>${raw(chart)}
-    <p class="small muted">Your firm is the red line.</p>
-    <details><summary>Full table</summary><div class="scroll"><table class="mini"><thead><tr><th>Firm</th><th>Round</th><th>Price</th>${t !== 'oligopoly' ? html`<th>Made</th>` : ''}<th>Sold</th>${t === 'monopolistic' ? html`<th>Branding</th>` : ''}<th>Profit</th></tr></thead>
+    <p class="small muted">Your firm is the thick solid line with square markers.</p>
+    <details><summary>Full table</summary><div class="scroll"><table class="mini"><caption class="sr">Every firm's choices round by round</caption><thead><tr><th scope="col">Firm</th><th scope="col">Round</th><th scope="col">Price</th>${t !== 'oligopoly' ? html`<th scope="col">Made</th>` : ''}<th scope="col">Sold</th>${t === 'monopolistic' ? html`<th scope="col">Branding</th>` : ''}<th scope="col">Profit</th></tr></thead>
     <tbody>${g.all_results.map((r) => html`<tr class="${r.team === g.team?.name ? 'me' : ''}"><td>${r.team}</td><td>${r.round_no}</td><td>${r.price === null ? 'out' : money(r.price, 2)}</td>${t !== 'oligopoly' ? html`<td>${num(r.produced)}</td>` : ''}<td>${num(r.sold)}</td>${t === 'monopolistic' ? html`<td>${money(r.branding)}</td>` : ''}<td>${money(r.profit)}</td></tr>`)}</tbody></table></div></details></section>`;
 }

@@ -1,7 +1,8 @@
 // Demo page: pick a game and play it alone against simulated players. No sign-in, nothing saved.
 import { html, store, setUi, on, rerender, toast } from '../lib/dom.js';
 import { GAME_LABELS, GAME_INFO, MARKETS, STORIES, COST_STORIES, normalizeConfig } from '../lib/games.js';
-import { startDemo, demoActive } from '../lib/demo.js';
+import { startDemo, startSoloDemo } from '../lib/demo.js';
+import { SOLO_GAMES } from '../lib/engine.js';
 import { HOUSE, testStrategy, runTournament, computerName } from '../lib/pd.js';
 import { translateStrategy } from '../lib/api.js';
 import { renderPlay } from './play.js';
@@ -12,11 +13,22 @@ import { go } from '../app.js';
 
 const STRATEGY_GAMES = ['pd_live', 'pd_tournament', 'public_goods', 'ultimatum', 'commons'];
 
-export function enterDemo(type) {
+export function enterDemo(type, assignment = false) {
   if (!type) return;
+  if (assignment) { startTrial(type); return; }
+  if (store.game?.trial) store.game = null;
   if (type === 'pd_tournament') { store.ui.tdemo = store.ui.tdemo || {}; rerender(); return; }
   if (!store.game?.demo || store.game.session.game_type !== type) startDemo(type, demoOptions(type));
 }
+function startTrial(type) {
+  if (!SOLO_GAMES.includes(type)) { go('#/demo'); return; }
+  startSoloDemo(type, { rounds: 5, attempts: 'set', attempts_n: 2, ...demoOptions(type) });
+}
+on('trial-restart', () => {
+  const s = store.game.session;
+  startSoloDemo(s.game_type, s.config, { title: s.title, back: store.game.back, note: store.game.note });
+  window.scrollTo(0, 0);
+});
 function demoOptions(type) {
   const o = store.ui.demoOpts || {};
   if (type === 'commons') return { variant: o.simpleCommons ? 'simple' : 'fishery' };
@@ -27,10 +39,11 @@ function demoOptions(type) {
 
 export function renderDemo(route) {
   if (route.id === 'pd_tournament') return tournamentDemo();
+  if (route.assignment && store.game?.trial) return renderPlay();
   if (route.id && store.game?.demo && store.game.session.game_type === route.id) return renderPlay();
-  if (route.id) return html`<main class="page"><p class="muted">Starting demo…</p></main>`;
+  if (route.id) return html`<main id="main" tabindex="-1" class="page"><p class="muted">Starting demo…</p></main>`;
   const o = store.ui.demoOpts || {};
-  return html`<main class="page demo-pick">
+  return html`<main id="main" tabindex="-1" class="page demo-pick">
     <h1>Try the games</h1>
     <p class="lede">Play any game on your own against computer players. There's no timer and nothing is saved, so explore freely.${store.user ? '' : html` <a href="#/">Sign in</a> to play with your class.`}</p>
     <section class="card demo-options">
@@ -42,6 +55,9 @@ export function renderDemo(route) {
       </div>
       <div class="type-grid">${['costs', ...MARKETS].map(card)}</div>
     </section>
+    <section class="card"><h2>Assignments</h2>
+      <p>The same games as a student plays them for a grade: alone, with no timer, one round at a time. This demo has 5 rounds and 2 attempts.</p>
+      <div class="row wrap">${SOLO_GAMES.map((t) => html`<a class="button" href="#/demo/${t}/assignment">${GAME_LABELS[t]} assignment</a>`)}</div></section>
     <h2 class="group-h">Games of strategy</h2>
     <div class="type-grid">${STRATEGY_GAMES.map(card)}</div>
   </main>`;
@@ -74,7 +90,7 @@ function tournamentDemo() {
   const ui = store.ui.tdemo || {};
   const c = normalizeConfig('pd_tournament', { repeats: 2 });
   const signedIn = !!store.user;
-  return html`<main class="page play">
+  return html`<main id="main" tabindex="-1" class="page play">
     <a class="back" href="#/demo">← All demos</a>
     <div class="demo-banner"><span>Demo: your strategy plays computer players. Nothing is saved.</span></div>
     <h1>${GAME_LABELS.pd_tournament} (demo)</h1>
@@ -88,7 +104,8 @@ function tournamentDemo() {
       <h2>1. Name and describe your strategy</h2>
       <form data-action="tdemo-translate" class="stack">
         <label>Strategy name <input name="sname" maxlength="40" value="${ui.name || ''}" data-input="tdemo-name" placeholder="Give it a name"></label>
-        <textarea name="description" rows="5" maxlength="3000" data-input="tdemo-desc" placeholder="In plain English: what do you do in the first round? How do you react to what the other player did? Do you ever forgive, punish, or change your mind? Be as specific as you can.">${ui.description || ''}</textarea>
+        <label for="td_desc">Your strategy in plain English</label>
+        <textarea id="td_desc" name="description" rows="5" maxlength="3000" data-input="tdemo-desc" placeholder="In plain English: what do you do in the first round? How do you react to what the other player did? Do you ever forgive, punish, or change your mind? Be as specific as you can.">${ui.description || ''}</textarea>
         <button class="primary" type="submit" ${ui.translating ? 'disabled' : ''}>${ui.translating ? `Translating… ${Math.round((Date.now() - ui.started) / 1000)} s` : ui.code ? 'Translate again' : 'Translate'}</button>
         ${ui.translating ? html`<p class="small muted">Sent to Google's Gemini; this usually takes 5–20 seconds.</p>` : ''}
         ${ui.translateError ? html`<p class="error">${ui.translateError}</p>` : ''}

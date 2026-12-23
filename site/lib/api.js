@@ -95,6 +95,25 @@ function cleanError(m) {
   return m;
 }
 
+/** Play an assignment on the server: { action: 'start' | 'decide', session_id, attempt_id, round_no, decision }. */
+export async function playAssignment(body) {
+  const fail = (d, fallback) => Object.assign(new Error(cleanError(d?.error || fallback)), { field: d?.field || null });
+  if (DEV) {
+    const res = await fetch('/dev/assignment', { method: 'POST', body: JSON.stringify(body), headers: { 'x-dev-user': devUser()?.id || '' } });
+    const data = await res.json();
+    if (!res.ok) throw fail(data);
+    return data;
+  }
+  const sb = await client();
+  const { data, error } = await sb.functions.invoke('assignment', { body });
+  if (error) {
+    let d = null;
+    try { d = await error.context.json(); } catch { /* no answer from the server */ }
+    throw fail(d, /fetch|network/i.test(error.message) ? 'Failed to fetch' : error.message);
+  }
+  return data;
+}
+
 export async function translateStrategy(body) {
   if (DEV) {
     const res = await fetch('/dev/translate', { method: 'POST', body: JSON.stringify(body), headers: { 'x-dev-user': devUser()?.id || '' } });

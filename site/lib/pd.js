@@ -21,6 +21,43 @@ export const HOUSE = [
     code: `function strategy(myMoves, theirMoves, round) { return round % 2 === 1 ? "C" : "D"; }` },
 ];
 
+// ---------------------------------------------------------------------------
+// Ready-made strategies a student can choose and adjust when the AI translator is not available.
+// Each has plain-English settings and turns into the same kind of program the translator writes.
+
+const MOVES = [['C', 'Cooperate'], ['D', 'Defect']];
+const word = (m) => (m === 'D' ? 'defect' : 'cooperate');
+export const READY_MADE = [
+  { id: 'copy', name: "Copy the other player's last move",
+    fields: [{ key: 'first', label: 'First round', options: MOVES },
+      { key: 'forgive', label: 'After they defect, forgive them', options: [['0', 'Never'], ['10', '1 time in 10'], ['33', '1 time in 3'], ['50', 'Half the time']] }] },
+  { id: 'punish', name: 'Cooperate, but punish defecting',
+    fields: [{ key: 'after', label: 'Punish after they have defected', options: [['1', 'Once'], ['2', 'Twice'], ['3', '3 times']] },
+      { key: 'length', label: 'Defect back for', options: [['1', '1 round'], ['2', '2 rounds'], ['3', '3 rounds'], ['99', 'The rest of the match']] }] },
+  { id: 'fixed', name: 'Decide without looking at the other player',
+    fields: [{ key: 'coop', label: 'Cooperate', options: [['100', 'Every round'], ['75', '3 times in 4'], ['50', 'Half the time'], ['25', '1 time in 4'], ['0', 'Never']] }] },
+  { id: 'share', name: 'Judge them by the whole match',
+    fields: [{ key: 'first', label: 'First round', options: MOVES },
+      { key: 'min', label: 'Cooperate if they have cooperated in at least', options: [['25', 'A quarter of the rounds'], ['50', 'Half of the rounds'], ['75', 'Three quarters of the rounds']] }] },
+];
+
+/** Turns a ready-made strategy and its settings into { code, explanation }. Settings outside the choices fall back to the first one. */
+export function readyMade(id, values = {}) {
+  const kind = READY_MADE.find((r) => r.id === id) || READY_MADE[0];
+  const v = Object.fromEntries(kind.fields.map((f) => [f.key, f.options.some(([x]) => x === String(values[f.key])) ? String(values[f.key]) : f.options[0][0]]));
+  const said = (key) => kind.fields.find((f) => f.key === key).options.find(([x]) => x === v[key])[1].toLowerCase();
+  const lines = {
+    copy: () => [`function strategy(myMoves, theirMoves, round) {\n  if (round === 1) return "${v.first}";\n  const last = theirMoves[theirMoves.length - 1];\n  if (last === "D" && Math.random() < ${Number(v.forgive) / 100}) return "C";\n  return last;\n}`,
+      [`In the first round, ${word(v.first)}.`, "After that, copy the other player's last move.", v.forgive === '0' ? 'Never forgive a defection early.' : `When they defected last round, cooperate anyway ${said('forgive')}.`]],
+    punish: () => [`function strategy(myMoves, theirMoves) {\n  // Every ${v.after} defection(s) start a punishment of ${v.length} round(s).\n  let count = 0, punish = 0;\n  for (const move of theirMoves) {\n    if (punish > 0) punish--;\n    if (move === "D") { count++; if (count >= ${v.after}) { punish = ${v.length}; count = 0; } }\n  }\n  return punish > 0 ? "D" : "C";\n}`,
+      ['Start by cooperating.', `When they have defected ${said('after')}, defect back for ${said('length')}.`, v.length === '99' ? 'Never go back to cooperating after that.' : 'Then cooperate again and start counting from zero.']],
+    fixed: () => [`function strategy() {\n  return Math.random() < ${Number(v.coop) / 100} ? "C" : "D";\n}`, [`Cooperate ${said('coop')}, and defect otherwise.`, 'Ignore what the other player does.']],
+    share: () => [`function strategy(myMoves, theirMoves, round) {\n  if (round === 1) return "${v.first}";\n  const coop = theirMoves.filter((m) => m === "C").length;\n  return coop / theirMoves.length >= ${Number(v.min) / 100} ? "C" : "D";\n}`,
+      [`In the first round, ${word(v.first)}.`, `After that, cooperate if the other player has cooperated in at least ${said('min')} so far.`, 'Otherwise, defect.']],
+  }[kind.id]();
+  return { code: lines[0], explanation: lines[1].map((l, i) => `${i + 1}. ${l}`).join('\n'), values: v };
+}
+
 /** Students never see the built-in strategies' names: they are "Computer 1", "Computer 2"… */
 export const computerName = (i) => `Computer ${i + 1}`;
 

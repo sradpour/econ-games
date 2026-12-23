@@ -9,7 +9,7 @@ import { dueText } from '../lib/due.js';
 // Sign in
 
 export function renderSignIn() {
-  return html`<main class="page signin">
+  return html`<main id="main" tabindex="-1" class="page signin">
     <section class="signin-hero">
       <img class="signin-logo" src="logo.svg" alt="">
       <div class="hero-scenes">${scene('competitive', { product: 'loaf' }, 'hs')}${scene('commons', {}, 'hs')}${scene('pd_live', {}, 'hs')}${scene('public_goods', {}, 'hs')}</div>
@@ -39,7 +39,7 @@ on('dev-sign-in', async (_f, data) => devSignIn(data.email, data.name));
 export function renderProfileSetup() {
   const me = store.me;
   const editing = store.ui.editProfile && me.full_name;
-  return html`<main class="page narrow">
+  return html`<main id="main" tabindex="-1" class="page narrow">
     <h1>${editing ? 'Your details' : 'Welcome'}</h1>
     <p class="lede">${editing ? 'Update how you appear to your instructor.' : 'Tell us who you are so your instructor can match your results to the class list.'}</p>
     <form class="card stack" data-action="save-profile">
@@ -67,10 +67,20 @@ on('cancel-profile', () => { store.ui.editProfile = false; rerender(); });
 const STATUS_LABEL = { lobby: 'Open to join', running: 'In progress', paused: 'Paused', finished: 'Finished' };
 export const statusChip = (s) => html`<span class="chip st-${s}">${STATUS_LABEL[s] || s}</span>`;
 
+// Where I stand on an assignment
+const MINE = { not_started: 'Not started', in_progress: 'In progress', submitted: 'Submitted', incomplete: 'Incomplete' };
+function myStatus(s) {
+  const m = s.mine;
+  if (s.game_type === 'pd_tournament' && ['in_progress', 'incomplete'].includes(m.status)) return 'Draft only: not entered';
+  if (m.status === 'in_progress' && m.round !== null && m.round !== undefined) return m.round === 0 ? 'In progress: practice round' : `In progress: round ${m.round}`;
+  return `${MINE[m.status]}${m.score !== null && m.score !== undefined ? `, ${Math.round(m.score * 10) / 10}%` : ''}`;
+}
+const tracked = (s) => s.mine && (s.self_paced || (s.closes_at && s.status !== 'lobby'));
+
 export function renderHome() {
   const me = store.me;
   const sessions = store.ui.classSessions || {};
-  return html`<main class="page">
+  return html`<main id="main" tabindex="-1" class="page">
     <section class="home-head">
       <h1>Hi, ${(me.full_name || '').split(' ')[0]}</h1>
       <form class="joinclass" data-action="join-class">
@@ -89,8 +99,8 @@ export function renderHome() {
         html`<ul class="game-list">${sessions[c.id].map((s) => html`<li data-key="${s.id}">
           <a class="game-row ${s.status} gt-${s.game_type}" href="#/play/${s.id}">
             <span class="g-title">${s.title}</span>
-            <span class="g-type">${GAME_LABELS[s.game_type]}${s.self_paced && s.status !== 'finished' ? html` · <span class="g-due">${s.closes_at ? dueText(s.closes_at) : 'Open any time'}</span>` : ''}</span>
-            ${s.self_paced && ['running', 'paused'].includes(s.status) ? html`<span class="chip st-lobby">${s.joined ? 'Open' : 'Open: start any time'}</span>` : statusChip(s.status)}
+            <span class="g-type">${GAME_LABELS[s.game_type]}${(s.self_paced || s.closes_at) && s.status !== 'finished' ? html` · <span class="g-due">${s.closes_at ? dueText(s.closes_at) : 'Open any time'}</span>` : ''}${tracked(s) ? html` · <strong class="g-mine">${myStatus(s)}</strong>` : ''}</span>
+            ${s.self_paced && ['running', 'paused'].includes(s.status) ? html`<span class="chip ${s.open_for_me ? 'st-lobby' : 'st-finished'}">${s.open_for_me ? 'Open' : 'Closed'}</span>` : statusChip(s.status)}
           </a></li>`)}</ul>`}
     </section>`)}
     ${!me.is_instructor ? html`<footer class="home-foot">

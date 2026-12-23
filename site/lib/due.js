@@ -1,13 +1,13 @@
 // Due dates for assignment / practice games, shown in the viewer's own time zone.
 
-/** "Fri, Nov 20, 11:59 PM" */
+/** "Fri, Nov 20, 11:59 PM EST": always with the time zone, so nobody has to guess whose midnight it is. */
 export function fmtDue(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 }
 
-/** "Due Fri, Nov 20, 11:59 PM", or "Due date passed" once it has. Empty when there is no due date. */
+/** "Due Fri, Nov 20, 11:59 PM EST", or "Due date passed" once it has. Empty when there is no due date. */
 export function dueText(iso, now = Date.now()) {
   if (!iso) return '';
   return new Date(iso).getTime() <= now ? 'Due date passed' : `Due ${fmtDue(iso)}`;

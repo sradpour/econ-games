@@ -258,12 +258,12 @@ export function commonsHistory(g, c) {
   const rows = g.results.slice().reverse();
   const simple = rows[0].variant === 'simple';
   const head = simple
-    ? html`<tr><th>Round</th><th>You</th><th>Extracted</th><th>Earned</th></tr>`
-    : html`<tr>${c.matches > 1 ? html`<th>Game</th>` : ''}<th>Season</th><th>Lake</th><th>You</th><th>Group</th><th>Next</th><th>Earned</th></tr>`;
+    ? html`<tr><th scope="col">Round</th><th scope="col">You</th><th scope="col">Extracted</th><th scope="col">Earned</th></tr>`
+    : html`<tr>${c.matches > 1 ? html`<th scope="col">Game</th>` : ''}<th scope="col">Season</th><th scope="col">Lake</th><th scope="col">You</th><th scope="col">Group</th><th scope="col">Next</th><th scope="col">Earned</th></tr>`;
   const row = simple
     ? (r) => html`<tr><td>${r.round_no}</td><td>${r.choice}${r.auto ? '*' : ''}</td><td>${r.extractors} of ${r.group_size}</td><td>${money(r.earnings, 2)}</td></tr>`
     : (r) => html`<tr>${c.matches > 1 ? html`<td>${r.match}</td>` : ''}<td>${r.season}</td><td>${r.stock_start}</td><td>${r.catch}${r.auto ? '*' : ''}</td><td>${r.group_catch}</td><td>${r.stock_next}</td><td>${money(r.earnings, 2)}</td></tr>`;
   return html`<details class="card history" ${g.results.length <= 6 ? 'open' : ''}><summary>Your ${simple ? 'rounds' : 'seasons'}</summary>
-    <table class="mini"><thead>${head}</thead><tbody>${rows.map(row)}</tbody></table>
+    <div class="scroll"><table class="mini"><caption class="sr">Your ${simple ? 'rounds' : 'seasons'}, newest first</caption><thead>${head}</thead><tbody>${rows.map(row)}</tbody></table></div>
     ${rows.some((r) => r.auto) ? html`<p class="small muted">* no choice made in time.</p>` : ''}</details>`;
 }

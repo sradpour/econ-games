@@ -16,16 +16,55 @@ Free, self-hosted classroom games for teaching introductory microeconomics.
 - Tragedy of the commons: groups of three share a fishing lake that regrows from what is left (hidden number of seasons), with an optional anonymous group chat before each decision. A simple extract-or-wait version is a setting.
 - Costs and the supply curve: teams get a bakery's (pizzeria's, coffee cart's) bills and a production table, and work through a shared five-step worksheet (sort the bills; marginal product; FC/VC/TC; AVC/AFC/ATC/MC; supply schedule) modelled on the classic cost worksheet. Anyone on a team can edit; teams can check each step. Only the supply schedule is scored: at each price, how close the team's profit is to the best possible. The instructor ends the game; an answer key and the class's average supply curve are shown at the end.
   - Sorting the bills takes two answers per bill: "Do you pay it if you close today?" (yes / no / already paid) and, for bills you pay, fixed or variable. The game then builds a list of the fixed and variable costs that students can copy straight into Excel.
-  - **Assignment / practice mode** (Pace: "Any time"): the game opens as soon as it is created, with no Start button. Students join whenever they like and work on their own, then press Submit to be scored. The instructor chooses one attempt (assignment) or unlimited attempts (practice, best score counts). Closing the game scores any saved but unsubmitted work.
+  - **Assignment / practice mode** (Pace: "Any time"): the game opens as soon as it is created, with no Start button. Students join whenever they like and work on their own, then press Submit to be scored. The instructor chooses one attempt, a set number, or unlimited attempts (best score counts). Closing the game scores any saved but unsubmitted work.
   - **Homework:** an assignment can have a due date (set when you create it, changeable or removable on its control page). At the due time it closes itself and is scored, exactly like "Close it now". Students see the due date on their class page and in the game. The control page's "Copy student link" button copies a link to the game for your course site or an email; a student who opens it before joining your class is asked for the class code and then goes straight to the game. The link survives Google sign-in.
   - **Easy version:** only rent, insurance, workers, ingredients and packaging (no opening costs, no income given up, no per-batch energy, no card fee).
   - **Solve it on screen:** the instructor's control page has a "Solve it on screen" page with the same worksheet, for working the problem in front of the class before or after the game. It can fill in each step's answers or clear them.
 - Managing classes: the class page lists every game with a Delete button (each game's control page also has one at the bottom), has "Download all grades (one file)" (one row per student, one column per started game; blank = never joined), and a "Delete this class" section that asks you to type the class name. Archiving still hides a class without deleting it.
 - Excel-friendly tables: every cost table (in this game and in the market games) has a "Copy table" button that copies clean numbers (no $ or commas) ready to paste into Excel or Google Sheets. Pasting a block of cells from Excel into a worksheet fills its inputs down and across.
 
-Every game also has a **demo mode** (`#/demo`, no sign-in needed): play alone against simulated players, with no timer and nothing saved.
+## Assignment mode (online, any time before a due date)
+
+Four games can run as an **assignment** instead of live in class: monopoly, perfect competition, the costs game and the strategy tournament. Choose it under "How it runs" when you create the game. Live play is unchanged and stays the default.
+
+An assignment opens as soon as you create it. Each student works alone, at their own pace, with no timer, and can leave and come back on any device.
+
+| Setting | Choices | Default |
+|---|---|---|
+| How it runs | Live in class, or assignment | Live |
+| Due date | Any time, or none | On, one week ahead, 11:59 PM (assignments); off (live tournaments) |
+| Attempts | One, a set number, or unlimited; the best score counts | A set number: 3 (costs game: unlimited) |
+| Rounds (monopoly, perfect competition) | 3 to 30 scored rounds | 8 |
+| Practice round first, not scored | On or off; it comes before the first attempt only | On |
+| Grade by | Performance or completion | Performance (tournament: completion) |
+| Demand changes between rounds (monopoly) | Intercept and slope, up to ± a percentage | ±25% and ±20% |
+| Bonus points for first place (tournament) | 0 to 100, in its own column | 0 |
+| 8 computer strategies (tournament) | On or off | On for assignments |
+
+**How scores work (0 to 100)**
+- *Monopoly:* total profit in the scored rounds ÷ the best possible total × 100. The best possible is found by checking every whole-number quantity at the highest price that sells it, and sitting out. Settings whose best total is not above zero are refused.
+- *Perfect competition:* the average of the round scores. A round scores 100 for the best possible profit and 0 for the profit from sitting out. Every attempt has at least one price so low that sitting out is best; there, sitting out scores 100, and producing loses points by the extra loss as a share of the avoidable fixed cost.
+- *Completion:* the share of scored rounds played (tournament: 100 for a submitted strategy that runs).
+- Rounds not played earn 0. A student with no finished attempt at the due time gets the unfinished one as it stands, marked "incomplete".
+- In grade files, blank means never started and 0 means started but earned nothing.
+
+Every student gets the same demand curves or prices, and each new attempt has a new set. Best answers appear once a student has no attempts left or the assignment has closed; until then they see hints.
+
+**Extensions.** On the game's page, "Manage" next to a student gives them a later due date, extra attempts, or both. Closing the assignment for the class leaves that student open. If everything has already closed, it opens again for that student only. "Close it for everyone" also ends the extensions. An assignment is fully closed (and the costs answer key appears) only when the last extension is over.
+
+**Instructor tools.** The game's page lists every student (not started, in progress with the round, submitted, incomplete) with score, profit, attempts, last activity and extension. You can open a student's rounds, reset an attempt (the old one stays on record with who reset it and when), copy the emails of students who haven't finished, preview the assignment as a student, and download grades, all rounds, or a file with only name, ID, email and score for your course site.
+
+**Strategy tournament.** Submissions close at the due date, but the tournament waits for you: the class page and the game page show "Submissions closed: ready to run". Students can join for as long as strategies are being written. If the AI translator is unavailable, students keep their text and can choose and adjust a ready-made strategy.
+
+**How it stays fair.** The browser sends only decisions; the `assignment` edge function plays the round with the same engine as live games and saves it. A round can be played only once, whatever is clicked twice or open in another tab. The random seed is saved, so an attempt can be replayed if a grade is questioned; it is never sent to a browser, and neither are best answers before they may be seen.
+
+Every game also has a **demo mode** (`#/demo`, no sign-in needed): play alone against simulated players, with no timer and nothing saved. Assignment demos: `#/demo/monopoly/assignment` and `#/demo/competitive/assignment`.
 
 Every game has a comprehension check, a round timer controlled from the instructor screen, a projector view, leaderboards (configurable), and CSV exports with student names, emails and IDs for grading.
+
+## Accessibility
+
+The target is WCAG 2.2 AA. Assignments have no timers; questions like "Are you sure?" wait as long as needed; errors stay next to the field until fixed. Every chart has a short summary and a "Show as table" button, and its lines differ in marker and dash as well as color. Each page has its own title and a skip link, focus moves to the main heading when the page or round changes, and one short status message announces each result. "Simple view" (top right) gives a plain page; the choice is remembered on that device. When you add a color, keep text at 4.5:1 against the finished background, gradients included.
 
 ## How it is hosted (all free tiers)
 
@@ -34,6 +73,7 @@ Every game has a comprehension check, a round timer controlled from the instruct
 | Web pages | GitHub Pages (`site/` folder) |
 | Sign-in (Google), database, live updates | Supabase |
 | Game engine (ends rounds, computes results) | Supabase Edge Function `engine`, triggered every 5 seconds by `pg_cron` |
+| Assignment rounds (one student at a time) | Supabase Edge Function `assignment`, called by the student's browser; JWT verification on |
 | Strategy translator | Supabase Edge Function `translate-strategy` calling Gemini |
 | Keep-alive | GitHub Action pings the database every 3 days so the free project never pauses |
 
@@ -60,18 +100,22 @@ Admins (set in `private.app_config.admin_emails`) approve other instructors. Tea
 Requires Node 22 and a local Postgres 16.
 
 ```sh
-node --test tests/engine.test.mjs                               # game logic
-node --test --test-concurrency=1 tests/integration.test.mjs     # full simulated classes against Postgres
+node --test tests/engine.test.mjs tests/solo.test.mjs tests/strategies.test.mjs                  # game logic, assignment scoring
+node --test --test-concurrency=1 tests/integration.test.mjs tests/assignment.integration.test.mjs  # full simulated classes against Postgres
 PORT=8787 node tools/devserver.mjs                              # local site at http://localhost:8787 (fake sign-in)
 ```
 
-`tools/devserver.mjs` stands in for Supabase (database calls, engine loop, fake sign-in and a fake translator). Keep `site/lib/engine.js` identical to `supabase/functions/_shared/engine.js`.
+`tools/devserver.mjs` stands in for Supabase (database calls, engine loop, fake sign-in and a fake translator). Keep `engine.js`, `solo.js` and `bots.js` identical in `site/lib/` and `supabase/functions/_shared/` (a test checks).
+
+Deploy in this order: migrations, edge functions (`engine`, `assignment`), then the website (push to `main`). Avoid deploying while a game is running.
 
 ## Files
 
 - `site/` – the website (no build step). `app.js` routes; `views/` holds screens; `lib/engine.js` is shared game logic; `lib/pd.js` and `worker/strategy-worker.js` run strategies in a sandbox.
+- `site/lib/solo.js` – assignment rules: sequences, best answers, scores and hints. `lib/bots.js` – the computer players, used by demo mode. `views/solo.js` – the student's assignment pages.
 - `supabase/migrations/` – database schema, security rules and server functions.
 - `supabase/functions/engine` – round resolution; `_shared/engine.js` is the pure game engine.
+- `supabase/functions/assignment` – plays one student's round (`_shared/solo-runner.js`).
 - `supabase/functions/translate-strategy` – Gemini strategy translator.
 - `tests/` – unit and integration tests.
 

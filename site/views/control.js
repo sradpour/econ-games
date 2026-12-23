@@ -1,14 +1,16 @@
 // Instructor control room for one game (+ projector view).
-import { html, raw, store, setState, setUi, on, toast, money, num, pct, plural, confirmed } from '../lib/dom.js';
+import { html, raw, store, setState, setUi, on, toast, money, num, pct, plural, confirmed, fieldFail } from '../lib/dom.js';
 import { rpc, watchSession } from '../lib/api.js';
 import { GAME_LABELS, normalizeConfig, MARKETS, SETTINGS } from '../lib/games.js';
-import { lineChart, barChart } from '../lib/chart.js';
-import { benchmarks } from '../lib/engine.js';
+import { lineChart } from '../lib/chart.js';
+import { benchmarks, isSelfPaced, isSolo } from '../lib/engine.js';
 import { downloadCsv, flatten } from '../lib/csv.js';
 import { runTournament, HOUSE, computerName } from '../lib/pd.js';
 import { syncClock, go } from '../app.js';
 import { statusChip } from './student.js';
-import { timerBar } from './play.js';
+import { timerBar, renderPlay } from './play.js';
+import { startSoloDemo } from '../lib/demo.js';
+import { courseSiteRows, scoreCell } from '../lib/grades.js';
 import { roundsTotal, moveStrip, firmHistory } from './panels.js';
 import { tournamentResults } from './lab.js';
 import { costsInstructor, costsProjector, costsSolve } from './costs.js';
@@ -57,6 +59,9 @@ async function load() {
     if (st.session.game_type === 'competitive' && ['running', 'paused'].includes(st.session.status)) {
       st.round_info = await rpc('instructor_round_info', { p_session: id }).catch(() => null);
     }
+    if (isSelfPaced(st.session.game_type, st.session.config) || st.session.closes_at) {
+      st.progress = await rpc('instructor_progress', { p_session: id }).catch(() => null);
+    }
     syncClock(st.server_now);
     setState({ ctrl: st });
     if (st.session.game_type === 'commons' && !store.ui.ichat) loadChat();
@@ -76,14 +81,21 @@ on('copy-game-link', async (el) => {
 
 export function renderControl(route) {
   const st = store.ctrl;
-  if (!st) return html`<main class="page"><p class="muted">Loading…</p></main>`;
-  if (st.error) return html`<main class="page narrow"><h1>Can't open this game</h1><p>${st.error}</p><a href="#/teach">Back</a></main>`;
+  if (!st) return html`<main id="main" tabindex="-1" class="page"><p class="muted">Loading…</p></main>`;
+  if (st.error) return html`<main id="main" tabindex="-1" class="page narrow"><h1>Can't open this game</h1><p>${st.error}</p><a href="#/teach">Back</a></main>`;
   const s = st.session;
   const c = normalizeConfig(s.game_type, s.config);
+  if (route.preview && isSolo(s.game_type, c)) {
+    if (!store.game?.trial || store.game.back !== `#/teach/game/${s.id}`) {
+      startSoloDemo(s.game_type, s.config, { title: s.title, back: `#/teach/game/${s.id}`,
+        note: 'Preview: this is what students see, with its own set of numbers. Nothing is saved and no grade changes.' });
+    }
+    return renderPlay();
+  }
   if (route.projector) return projector(st, c);
   if (route.solve && s.game_type === 'costs') return costsSolve(st, c);
   const teamOf = Object.fromEntries(st.teams.map((t) => [t.id, t]));
-  return html`<main class="page control gt-${s.game_type}">
+  return html`<main id="main" tabindex="-1" class="page control gt-${s.game_type}">
     <a class="back" href="#/teach">← ${s.class_name}</a>
     <div class="ctrl-head">
       <div>${s.title !== GAME_LABELS[s.game_type] ? html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>` : ''}<h1>${s.title}</h1>${statusChip(s.status)}</div>
@@ -94,7 +106,8 @@ export function renderControl(route) {
     ${st.last_error ? html`<div class="banner error"><p><strong>The game engine reported a problem:</strong> ${st.last_error}</p><button data-action="ctl" data-op="retry">Try again</button></div>` : ''}
     ${controls(st, c)}
     ${s.status === 'lobby' ? lobbyPanel(st, c) : ''}
-    ${s.game_type === 'pd_tournament' ? tournamentPanel(st, c) : (s.status !== 'lobby' ? livePanels(st, c, teamOf) : '')}
+    ${s.game_type === 'pd_tournament' ? tournamentPanel(st, c) : (s.status !== 'lobby' && !isSolo(s.game_type, c) ? livePanels(st, c, teamOf) : '')}
+    ${st.progress && s.status !== 'lobby' ? progressPanel(st, c) : ''}
     ${displaySettings(st, c)}
     <div class="danger-zone"><button class="danger" data-action="delete-game">Delete this game and its results</button>
       <span class="small muted">For a game you couldn't finish or a test. Download the grades first if you need them.</span></div>
@@ -103,25 +116,182 @@ export function renderControl(route) {
 
 function dueEditor(s) {
   return html`<form class="due-edit" data-action="set-due">
-    <p class="due-now">${s.closes_at ? html`<strong>Due ${fmtDue(s.closes_at)}.</strong> It closes itself then.` : html`<strong>No due date.</strong> It stays open until you close it.`}</p>
+    <p class="due-now">${s.closes_at ? html`<strong>Due ${fmtDue(s.closes_at)}.</strong> ${s.game_type === 'pd_tournament' ? 'Submissions close then. You run the tournament after that.' : 'It closes itself then.'}` : html`<strong>No due date.</strong> ${s.game_type === 'pd_tournament' ? 'Students can submit until you run the tournament.' : 'It stays open until you close it.'}`}</p>
     <div class="inline"><label for="due_at" class="small">${s.closes_at ? 'Change the due date' : 'Set a due date'}</label>
       <input id="due_at" name="due_at" type="datetime-local" value="${toLocalInput(s.closes_at) || defaultDue()}" required>
       <button type="submit">${s.closes_at ? 'Save' : 'Set due date'}</button>
       ${s.closes_at ? html`<button type="button" class="link" data-action="clear-due">Remove due date</button>` : ''}</div>
   </form>`;
 }
-on('set-due', async (_f, d) => {
+on('set-due', async (form, d) => {
   const iso = fromLocalInput(d.due_at);
-  if (!iso) { toast('Pick a date and time.', 'error'); return; }
-  if (new Date(iso).getTime() <= Date.now()) { toast('That time has already passed. Pick a later time, or use "Close it now".', 'error'); return; }
+  if (!iso) throw fieldFail(form.due_at, 'Pick a date and time.');
+  if (new Date(iso).getTime() <= Date.now()) throw fieldFail(form.due_at, 'That time has already passed. Pick a later time.');
   await rpc('instructor_set_due', { p_session: current, p_due: iso });
   toast(`Due ${fmtDue(iso)}`);
   load();
 });
 on('clear-due', async () => {
   await rpc('instructor_set_due', { p_session: current, p_due: null });
-  toast('Due date removed. It stays open until you close it.');
+  toast('Due date removed.');
   load();
+});
+
+// ---------------------------------------------------------------------------
+// Assignments: open and close, and where every student stands
+
+const attemptsText = (c, word = 'attempt') => (c.attempts === 'one' ? `one ${word} each` : c.attempts === 'set' ? `up to ${c.attempts_n} ${word}s, best score counts` : `unlimited ${word}s, best score counts`);
+/** Has the class's due date passed while someone still has an extension? */
+const onlyExtensions = (st) => st.session.status !== 'finished' && st.session.closes_at && new Date(st.session.closes_at) <= new Date(st.server_now)
+  && st.progress?.last_due && new Date(st.progress.last_due) > new Date(st.server_now);
+
+function closeButtons(st) {
+  const ext = onlyExtensions(st);
+  return html`${ext ? '' : html`<button class="danger" data-action="close-assignment">Close it now</button>`}
+    ${(st.progress?.rows || []).some((r) => r.extension?.due_at && r.open) ? html`<button class="danger" data-action="close-assignment" data-all="1">Close it for everyone, extensions too</button>` : ''}`;
+}
+on('close-assignment', async (el) => {
+  const all = !!el.dataset.all;
+  if (!confirmed(el, all ? 'Close it for everyone? Students with an extension lose their extra time, and unfinished work is scored as it stands.'
+    : 'Close it for the class now? Unfinished work is scored as it stands. Students with an extension keep their extra time.')) return;
+  const r = await rpc('instructor_control', { p_session: current, p_action: all ? 'finish_all' : 'finish' });
+  toast(r?.open_until ? `Closed for the class. Extensions stay open until ${fmtDue(r.open_until)}.` : 'Closed.');
+  load(); setTimeout(load, 1500);
+});
+
+function soloControls(st, c) {
+  const s = st.session;
+  const rows = st.progress?.rows || [];
+  const count = (x) => rows.filter((r) => r.status === x).length;
+  const preview = html`<a class="button" href="#/teach/game/${s.id}/preview">Preview as student</a>`;
+  if (s.status === 'lobby') {
+    return html`<section class="card controls"><p class="big-line">Opening the assignment…</p>
+      <p class="small muted">This takes a few seconds. If it doesn't open, press Try again.</p>
+      <div class="row wrap"><button data-action="ctl" data-op="retry">Try again</button></div></section>`;
+  }
+  return html`<section class="card controls">
+    <p class="big-line">${s.status === 'finished' ? 'Closed. Scores are final.' : onlyExtensions(st) ? `Closed for the class. Open for students with an extension until ${fmtDue(st.progress.last_due)}.` : 'Open: students can start any time.'}</p>
+    <p>${count('submitted')} submitted · ${count('in_progress')} in progress${count('incomplete') ? ` · ${count('incomplete')} incomplete` : ''} · ${count('not_started')} not started</p>
+    <p class="small muted">${c.rounds} rounds${c.practice ? ' after a practice round' : ''}, ${attemptsText(c)}. Graded by ${c.grade_by === 'completion' ? 'completion' : 'performance'}.</p>
+    ${s.status === 'finished' ? html`<p class="small muted">To let one student in again, give them an extension below.</p>` : dueEditor(s)}
+    <div class="row wrap">${preview}${s.status === 'finished' ? '' : closeButtons(st)}</div>
+  </section>`;
+}
+
+const ROW_STATUS = { not_started: 'Not started', in_progress: 'In progress', submitted: 'Submitted', incomplete: 'Incomplete' };
+function rowStatus(r, t) {
+  if (t === 'pd_tournament' && ['in_progress', 'incomplete'].includes(r.status)) return 'Draft only: not entered';
+  if (r.status === 'in_progress' && r.round !== null) return r.round === 0 ? 'In progress: practice' : `In progress: round ${r.round}`;
+  return ROW_STATUS[r.status];
+}
+const shortWhen = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–');
+
+function progressPanel(st, c) {
+  const s = st.session, t = s.game_type;
+  const solo = isSolo(t, c), costs = t === 'costs', tour = t === 'pd_tournament';
+  const rows = st.progress.rows;
+  const unfinished = rows.filter((r) => r.status !== 'submitted').length;
+  const cols = 6 + (solo || tour ? 1 : 0) + (tour ? 0 : 1);
+  return html`<section class="card progress-card"><h2>Students (${rows.length})</h2>
+    <p class="small muted">A blank score means the student never started. 0 means they started but earned nothing.${costs ? '' : tour ? '' : ' With no finished attempt, the unfinished one counts as it stands.'}</p>
+    ${rows.length ? html`<div class="scroll"><table class="mini"><caption class="sr">Where each student stands</caption><thead><tr><th scope="col">Student</th><th scope="col">Status</th><th scope="col">Score</th>
+      ${solo ? html`<th scope="col">Profit</th>` : tour ? html`<th scope="col">Rank bonus</th>` : ''}${tour ? '' : html`<th scope="col">${costs ? 'Submissions' : 'Attempts'}</th>`}<th scope="col">Last activity</th><th scope="col">Extension</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
+      ${rows.map((r) => {
+        const open = store.ui.prow === r.user_id;
+        const e = r.extension;
+        return html`<tr data-key="pr-${r.user_id}"><th scope="row">${r.name}</th><td>${rowStatus(r, t)}</td><td>${r.score === null ? '' : `${num(r.score, 1)}%`}</td>
+          ${solo ? html`<td>${r.raw === null ? '' : money(r.raw, 2)}</td>` : tour ? html`<td>${r.bonus === null ? '' : `+${num(r.bonus, 1)}`}</td>` : ''}${tour ? '' : html`<td>${r.attempts}${r.limit !== null ? ` of ${r.limit}` : ''}${r.resets ? ` (${r.resets} reset)` : ''}</td>`}
+          <td>${shortWhen(r.last_activity)}</td><td>${e ? [e.due_at ? `until ${fmtDue(e.due_at)}` : '', e.extra_attempts ? `+${e.extra_attempts} ${e.extra_attempts === 1 ? 'attempt' : 'attempts'}` : ''].filter(Boolean).join(', ') : ''}</td>
+          <td><button type="button" class="link" data-action="p-open" data-user="${r.user_id}" aria-expanded="${open ? 'true' : 'false'}">${open ? 'Close' : 'Manage'}<span class="sr"> ${r.name}</span></button></td></tr>
+          ${open ? html`<tr class="peek-row" data-key="prx-${r.user_id}"><td colspan="${cols}">${studentDetail(st, c, r)}</td></tr>` : ''}`;
+      })}</tbody></table></div>` : html`<p class="muted">Nobody is in this class yet.</p>`}
+    <div class="row wrap exports">
+      ${unfinished ? html`<button type="button" data-action="copy-unfinished">Copy emails of students who haven't finished (${unfinished})</button>` : ''}
+      <button type="button" data-action="p-export" data-kind="grades">Download grades</button>
+      <button type="button" data-action="p-export" data-kind="site">Download for your course site (name, ID, email, score)</button>
+      ${solo ? html`<button type="button" data-action="p-export" data-kind="rounds">Download all rounds</button>` : ''}</div>
+  </section>`;
+}
+
+function studentDetail(st, c, r) {
+  const s = st.session;
+  const e = r.extension || {};
+  const tour = s.game_type === 'pd_tournament';
+  const canExtend = !(tour && s.status === 'finished');
+  const tries = store.ui.pAttempts?.user === r.user_id ? store.ui.pAttempts.items : null;
+  const base = s.closes_at && new Date(s.closes_at) > new Date() ? new Date(new Date(s.closes_at).getTime() + 3 * 864e5).toISOString() : null;
+  return html`<div class="peek-body">
+    <p class="small">${r.email}${r.student_id ? ` · ID ${r.student_id}` : ''} · ${r.due_at ? `Due ${fmtDue(r.due_at)}` : 'No due date'}</p>
+    ${canExtend ? html`<form class="stack ext-form" data-action="set-extension" data-user="${r.user_id}">
+      <h3>Extension for ${r.name}</h3>
+      <div class="field"><label for="ext_due">New due date (your time zone)</label><input id="ext_due" name="ext_due" type="datetime-local" value="${toLocalInput(e.due_at) || toLocalInput(base) || defaultDue()}" aria-describedby="ext_due_h">
+        <span class="help" id="ext_due_h">${s.status === 'finished' ? 'The assignment has closed. It opens again for this student only.' : s.closes_at ? 'Must be later than the class due date. Leave it empty to give extra attempts only.' : 'This has no due date yet, so the extension counts once it has one.'}</span></div>
+      ${tour ? '' : html`<div class="field"><label for="ext_extra">Extra attempts</label><input id="ext_extra" name="ext_extra" type="number" min="0" max="50" step="1" value="${e.extra_attempts || 0}"></div>`}
+      <div class="row wrap"><button type="submit" class="primary">Save extension</button>${r.extension ? html`<button type="button" data-action="remove-extension" data-user="${r.user_id}">Remove extension</button>` : ''}</div></form>`
+      : html`<p class="small muted">The tournament has run. Reopen submissions to give an extension.</p>`}
+    ${isSolo(s.game_type, c) ? tries === null ? html`<p class="muted">Loading rounds…</p>` : tries.length ? tries.map((a) => attemptDetail(s.game_type, a)) : html`<p class="muted">No attempts yet.</p>` : ''}</div>`;
+}
+
+function attemptDetail(t, a) {
+  const say = (x, q) => (x ? `${num(q)} at ${money(x, 2)}` : 'sat out');
+  return html`<h3>Attempt ${a.attempt_no}: ${a.status === 'reset' ? `reset by ${a.reset_by || 'an instructor'}, ${shortWhen(a.reset_at)}` : `${num(a.score, 1)}%, profit ${money(a.profit, 2)}`}</h3>
+    <div class="scroll"><table class="mini"><caption class="sr">Attempt ${a.attempt_no}, round by round</caption><thead><tr><th scope="col">Round</th><th scope="col">${t === 'monopoly' ? 'Demand' : 'Market price'}</th><th scope="col">Choice</th><th scope="col">Profit</th><th scope="col">Best choice</th><th scope="col">Best profit</th><th scope="col">Points</th></tr></thead><tbody>
+      ${a.rounds.map((r) => html`<tr><th scope="row">${r.round_no || 'Practice'}</th><td>${t === 'monopoly' ? `${r.info.demand_a} − ${r.info.demand_b}P` : money(r.info.market_price, 2)}</td><td>${say(r.result.price, r.result.produced)}</td><td>${money(r.result.profit, 2)}</td><td>${say(r.review.best.price, r.review.best.quantity)}</td><td>${money(r.review.best.profit, 2)}</td><td>${r.round_no ? num(r.review.points, 1) : '–'}</td></tr>`)}</tbody></table></div>
+    ${a.status === 'reset' ? '' : html`<button type="button" data-action="reset-attempt" data-id="${a.id}" data-n="${a.attempt_no}">Reset attempt ${a.attempt_no}</button>`}`;
+}
+
+async function loadAttempts(user) {
+  if (!isSolo(store.ctrl.session.game_type, store.ctrl.session.config)) return;
+  const items = await rpc('instructor_attempts', { p_session: current, p_user: user });
+  if (store.ui.prow === user) setUi('pAttempts', () => ({ user, items }));
+}
+on('p-open', async (el) => {
+  const user = el.dataset.user;
+  store.ui.prow = store.ui.prow === user ? null : user;
+  setUi('pAttempts', () => null);
+  if (store.ui.prow) await loadAttempts(user);
+});
+on('set-extension', async (form, d) => {
+  const iso = fromLocalInput(d.ext_due);
+  const extra = Math.round(Number(d.ext_extra || 0));
+  const s = store.ctrl.session;
+  if (iso && new Date(iso) <= new Date()) throw fieldFail(form.ext_due, 'Pick a time in the future.');
+  if (iso && s.closes_at && new Date(iso) <= new Date(s.closes_at)) throw fieldFail(form.ext_due, 'Pick a time after the class due date, or leave this empty.');
+  if (!iso && !extra) throw fieldFail(form.ext_due, 'Pick a new due date, or give extra attempts.');
+  await rpc('instructor_set_extension', { p_session: current, p_user: form.dataset.user, p_due: iso, p_extra: extra });
+  toast('Extension saved. The student sees the new due date right away.');
+  store.ui.prow = null; load();
+});
+on('remove-extension', async (el) => {
+  if (!confirmed(el, 'Remove this extension? The class due date applies to this student again.')) return;
+  await rpc('instructor_set_extension', { p_session: current, p_user: el.dataset.user, p_due: null, p_extra: 0 });
+  toast('Extension removed'); load();
+});
+on('reset-attempt', async (el) => {
+  if (!confirmed(el, `Reset attempt ${el.dataset.n}? It no longer counts, and the student gets it back. A record of it stays here.`)) return;
+  await rpc('instructor_reset_attempt', { p_attempt: el.dataset.id });
+  toast('Attempt reset'); await Promise.all([load(), loadAttempts(store.ui.prow)]);
+});
+on('copy-unfinished', async () => {
+  const list = store.ctrl.progress.rows.filter((r) => r.status !== 'submitted').map((r) => r.email);
+  if (!await writeClipboard(list.join(', '))) throw new Error(`Copying is blocked in this browser. The addresses are: ${list.join(', ')}`);
+  toast(`Copied ${plural(list.length, 'email address', 'email addresses')}.`);
+});
+on('p-export', async (el) => {
+  const st = store.ctrl, s = st.session, t = s.game_type;
+  const { rows } = await rpc('instructor_progress', { p_session: current });
+  const base = `${s.class_name} - ${s.title}`;
+  if (el.dataset.kind === 'site') { downloadCsv(`${base} - course site.csv`, courseSiteRows(rows)); return; }
+  if (el.dataset.kind === 'grades') {
+    downloadCsv(`${base} - grades.csv`, rows.map((r) => ({ name: r.name, student_id: r.student_id || '', email: r.email, status: rowStatus(r, t), 'score %': scoreCell(r),
+      ...(isSolo(t, s.config) ? { 'total profit $': r.raw ?? '' } : t === 'pd_tournament' ? { 'tournament points': r.raw ?? '', 'rank bonus': r.bonus ?? '' } : {}),
+      attempts: r.attempts, last_activity: r.last_activity || '', due: r.due_at || '', extension: r.extension?.due_at || '', extra_attempts: r.extension?.extra_attempts || '' })));
+    return;
+  }
+  const all = await rpc('instructor_attempts', { p_session: current, p_user: null });
+  downloadCsv(`${base} - all rounds.csv`, all.flatMap((a) => a.rounds.map((r) => ({ name: a.name, student_id: a.student_id || '', email: a.email, attempt: a.attempt_no, attempt_status: a.status,
+    round: r.round_no || 'practice', ...r.info, practice: undefined, price: r.result.price ?? '', made: r.result.produced, sold: r.result.sold, revenue: r.result.revenue, total_cost: r.result.total_cost, profit: r.result.profit,
+    best_price: r.review.best.price ?? '', best_quantity: r.review.best.quantity, best_profit: r.review.best.profit, points: r.round_no ? r.review.points : '', decided_at: r.decided_at }))));
 });
 
 function selfPacedControls(st, c) {
@@ -139,23 +309,24 @@ function selfPacedControls(st, c) {
   }
   if (s.status === 'finished') return html`<section class="card controls"><p class="big-line">Closed. Scores are final.</p><div class="row wrap">${solve}<a class="button" href="#/teach/game/${s.id}/projector">Projector view</a></div>${exports}</section>`;
   return html`<section class="card controls">
-    <p class="big-line">Open: students can join and submit any time.</p>
-    <p>${joined} ${joined === 1 ? 'student has' : 'students have'} opened it · ${submitted} submitted · ${c.attempts === 'one' ? 'one submission each' : 'unlimited submissions, best score counts'}</p>
+    <p class="big-line">${onlyExtensions(st) ? `Closed for the class. Open for students with an extension until ${fmtDue(st.progress.last_due)}.` : 'Open: students can join and submit any time.'}</p>
+    <p>${joined} ${joined === 1 ? 'student has' : 'students have'} opened it · ${submitted} submitted · ${attemptsText(c, 'submission')}</p>
     <p class="small muted">Students find it on their class page, or you can share the student link. When it closes, anyone who saved work but never submitted is scored on what they saved${c.show_answers ? ', and everyone can see the answer key' : ''}.</p>
     ${dueEditor(s)}
     <div class="row wrap">${solve}<a class="button" href="#/teach/game/${s.id}/projector">Projector view</a>
-      <button class="danger" data-action="ctl" data-op="finish">Close it now</button></div>
+      ${closeButtons(st)}</div>
     ${exports}
   </section>`;
 }
 
 function controls(st, c) {
   const s = st.session;
+  if (isSolo(s.game_type, c)) return soloControls(st, c);
   if (s.game_type === 'costs' && c.pace === 'self') return selfPacedControls(st, c);
   const total = roundsTotal(s.game_type, c);
   const prog = st.required?.length ? st.decisions.filter((d) => st.required.includes(d.team_id)).length : 0;
   const isT = s.game_type === 'pd_tournament';
-  if (isT && s.status === 'finished') return '';
+  if (isT && s.status !== 'lobby') return ''; // the tournament panel has its own buttons
   return html`<section class="card controls">
     ${s.status === 'lobby' ? html`<div class="row spread"><p class="big-line">${plural(st.players.length, 'player')} joined · ${st.players.filter((p) => p.passed_check).length} passed the check</p>
       <div class="row">${s.game_type === 'costs' ? html`<a class="button" href="#/teach/game/${s.id}/solve">Solve it on screen</a>` : ''}<a class="button" href="#/teach/game/${s.id}/projector">Projector view</a><button class="primary big" data-action="ctl" data-op="start">Start game</button></div></div>` : ''}
@@ -276,7 +447,7 @@ function livePanels(st, c, teamOf) {
     <div class="ctrl-grid">
       <section class="card">${raw(chart)}${b ? benchmarkNote(b) : ''}${t === 'public_goods' && c.rounds_punish ? html`<p class="small muted">Punishment starts in round ${c.rounds_no_punish + 1}.</p>` : ''}</section>
       <section class="card"><h2>Standings</h2>
-        ${board.length ? html`<table class="board"><thead><tr><th>#</th><th>${s.team_mode === 'teams' ? 'Team' : 'Player'}</th><th>Total</th></tr></thead><tbody>
+        ${board.length ? html`<div class="scroll"><table class="board"><caption class="sr">Standings so far</caption><thead><tr><th scope="col">#</th><th scope="col">${s.team_mode === 'teams' ? 'Team' : 'Player'}</th><th scope="col">Total</th></tr></thead><tbody>
           ${board.slice(0, 50).map((r, i) => {
             const open = MARKETS.includes(t) && store.ui.ctlPeek === r.id;
             return html`<tr class="${open ? 'peek-open' : ''}" data-key="sb-${r.id}"><td>${i + 1}</td>
@@ -285,7 +456,7 @@ function livePanels(st, c, teamOf) {
               ${open ? html`<tr class="peek-row" data-key="sbp-${r.id}"><td colspan="3">${firmHistory(st.results.filter((x) => x.team_id === r.id).map((x) => ({
                 round_no: x.round_no, price: x.payload.participated ? x.payload.price : null, produced: x.payload.produced, sold: x.payload.sold,
                 branding: x.payload.branding, profit: x.payload.profit })), t, st.public, r.name)}</td></tr>` : ''}`;
-          })}</tbody></table>${MARKETS.includes(t) ? html`<p class="small muted">Click a name to see that firm's choices round by round.</p>` : ''}` : html`<p class="muted">After the first round.</p>`}
+          })}</tbody></table></div>${MARKETS.includes(t) ? html`<p class="small muted">Click a name to see that firm's choices round by round.</p>` : ''}` : html`<p class="muted">After the first round.</p>`}
       </section>
     </div>
     ${['running', 'paused'].includes(s.status) ? currentDecisions(st, c, teamOf) : ''}
@@ -327,26 +498,26 @@ function lastRoundTable(st, c, teamOf, rows, roundNo) {
   const t = st.session.game_type;
   let head, row;
   if (MARKETS.includes(t)) {
-    head = html`<tr><th>Firm</th><th>Price</th><th>Made</th><th>Sold</th>${t === 'monopolistic' ? html`<th>Brand</th>` : ''}<th>Profit</th><th>Total</th></tr>`;
+    head = html`<tr><th scope="col">Firm</th><th scope="col">Price</th><th scope="col">Made</th><th scope="col">Sold</th>${t === 'monopolistic' ? html`<th scope="col">Brand</th>` : ''}<th scope="col">Profit</th><th scope="col">Total</th></tr>`;
     row = (r) => { const p = r.payload; return html`<tr><td>${teamOf[r.team_id]?.name}</td><td>${p.participated ? money(p.price, 2) : html`<span class="muted">${p.auto ? 'missed' : 'out'}</span>`}</td><td>${num(p.produced)}</td><td>${num(p.sold)}</td>${t === 'monopolistic' ? html`<td>${num(p.brand_stock)}</td>` : ''}<td class="${p.profit < 0 ? 'neg' : ''}">${money(p.profit)}</td><td>${money(p.cumulative)}</td></tr>`; };
   } else if (t === 'pd_live') {
-    head = html`<tr><th>Player</th><th>Move</th><th>Partner's</th><th>Points</th><th>Total</th></tr>`;
+    head = html`<tr><th scope="col">Player</th><th scope="col">Move</th><th scope="col">Partner's</th><th scope="col">Points</th><th scope="col">Total</th></tr>`;
     row = (r) => { const p = r.payload; return html`<tr><td>${teamOf[r.team_id]?.name}</td><td>${p.bye ? 'bye' : p.you}${p.auto ? '*' : ''}</td><td>${p.them || ''}</td><td>${p.points}</td><td>${p.cumulative}</td></tr>`; };
   } else if (t === 'commons' && c.variant === 'simple') {
-    head = html`<tr><th>Player</th><th>Group</th><th>Choice</th><th>Extractors</th><th>Earned</th><th>Total</th></tr>`;
+    head = html`<tr><th scope="col">Player</th><th scope="col">Group</th><th scope="col">Choice</th><th scope="col">Extractors</th><th scope="col">Earned</th><th scope="col">Total</th></tr>`;
     row = (r) => { const p = r.payload; return html`<tr><td>${teamOf[r.team_id]?.name}</td><td>${p.label}</td><td>${p.choice}${p.auto ? '*' : ''}</td><td>${p.extractors} of ${p.group_size}</td><td>${money(p.earnings, 2)}</td><td>${money(p.cumulative, 2)}</td></tr>`; };
   } else if (t === 'commons') {
-    head = html`<tr><th>Player</th><th>Lake</th><th>Fish at start</th><th>Caught</th><th>Group caught</th><th>Next season</th><th>Total</th></tr>`;
+    head = html`<tr><th scope="col">Player</th><th scope="col">Lake</th><th scope="col">Fish at start</th><th scope="col">Caught</th><th scope="col">Group caught</th><th scope="col">Next season</th><th scope="col">Total</th></tr>`;
     rows = rows.slice().sort((a, b) => (a.payload.lake - b.payload.lake) || a.payload.label.localeCompare(b.payload.label));
     row = (r) => { const p = r.payload; return html`<tr><td>${teamOf[r.team_id]?.name}</td><td>${p.lake} (${p.label})</td><td>${p.stock_start}</td><td>${p.catch}${p.auto ? '*' : ''}${p.requested > p.catch ? html` <span class="small muted">asked ${p.requested}</span>` : ''}</td><td>${p.group_catch}</td><td class="${p.stock_next === 0 ? 'neg' : ''}">${p.stock_next}</td><td>${money(p.cumulative, 2)}</td></tr>`; };
   } else if (t === 'public_goods') {
-    head = html`<tr><th>Player</th><th>Put in</th><th>Pot</th><th>Gave</th><th>Received</th><th>Earned</th></tr>`;
+    head = html`<tr><th scope="col">Player</th><th scope="col">Put in</th><th scope="col">Pot</th><th scope="col">Gave</th><th scope="col">Received</th><th scope="col">Earned</th></tr>`;
     row = (r) => { const p = r.payload; return html`<tr><td>${teamOf[r.team_id]?.name}</td><td>${p.contribution}${p.auto ? '*' : ''}</td><td>${p.group_total}</td><td>${p.points_given}</td><td>${p.points_received}</td><td>${num(p.earnings, 1)}</td></tr>`; };
   } else {
-    head = html`<tr><th>Player</th><th>Role</th><th>Offer</th><th>Outcome</th><th>Earned</th></tr>`;
+    head = html`<tr><th scope="col">Player</th><th scope="col">Role</th><th scope="col">Offer</th><th scope="col">Outcome</th><th scope="col">Earned</th></tr>`;
     row = (r) => { const p = r.payload; return html`<tr><td>${teamOf[r.team_id]?.name}</td><td>${p.role}</td><td>${p.offer ?? '–'}</td><td>${p.bye ? '' : p.no_offer ? 'no offer' : p.accepted ? 'accepted' : 'rejected'}</td><td>${p.points}</td></tr>`; };
   }
-  return html`<details class="card"><summary>Round ${roundNo} results</summary><div class="scroll"><table class="mini"><thead>${head}</thead><tbody>${rows.map(row)}</tbody></table></div>
+  return html`<details class="card"><summary>Round ${roundNo} results</summary><div class="scroll"><table class="mini"><caption class="sr">Results of round ${roundNo}</caption><thead>${head}</thead><tbody>${rows.map(row)}</tbody></table></div>
     <p class="small muted">* no decision submitted in time.</p></details>`;
 }
 
@@ -386,7 +557,13 @@ function tournamentPanel(st, c) {
   const submitted = st.teams.filter((t) => strat[t.id]?.submitted);
   const ui = store.ui.tourn || {};
   if (s.status === 'lobby') return '';
+  const ready = st.progress?.ready_to_run;
+  const ext = onlyExtensions(st);
   return html`
+    ${s.status === 'finished' ? '' : html`<section class="card controls">
+      ${ready ? html`<p class="big-line ready-run">Submissions closed: ready to run.</p><p>Press Run tournament below. Students see the results right after.</p>`
+        : ext ? html`<p class="big-line">Submissions are closed for the class.</p><p>Students with an extension can submit until ${fmtDue(st.progress.last_due)}. If you run the tournament now, they miss it.</p>` : ''}
+      ${dueEditor(s)}</section>`}
     ${s.status !== 'finished' ? html`<section class="card">
       <div class="row spread"><h2>Strategies: ${submitted.length} of ${st.teams.length} submitted</h2>
         <button class="primary big" data-action="run-tournament" ${ui.running || !submitted.length ? 'disabled' : ''}>${ui.running ? `Running… ${Math.round((ui.progress || 0) * 100)}%` : 'Run tournament'}</button></div>
@@ -403,8 +580,10 @@ function tournamentPanel(st, c) {
       ${tournamentResults({ outputs: st.outputs }, { instructor: true })}</section>`}`;
 }
 
-on('run-tournament', async () => {
+on('run-tournament', async (el) => {
   const st = store.ctrl;
+  const early = st.session.closes_at && !st.progress?.ready_to_run;
+  if (early && !confirmed(el, `Submissions are still open until ${fmtDue(st.progress?.last_due || st.session.closes_at)}${onlyExtensions(st) ? ' for students with an extension' : ''}. Run the tournament now anyway?`)) return;
   const c = normalizeConfig(st.session.game_type, st.session.config);
   const entrants = st.strategies.filter((x) => x.submitted && st.teams.some((t) => t.id === x.team_id))
     .map((x) => { const team = st.teams.find((t) => t.id === x.team_id).name; return { id: x.team_id, team_id: x.team_id, name: x.name || team, team, code: x.code }; });
@@ -470,13 +649,13 @@ function projector(st, c) {
   if (t === 'costs' && pubs.length) chart = costsProjector(st, c);
   if (t === 'ultimatum' && pubs.length) chart = lineChart({ title: 'Average offer ($)', xInteger: true, height: 260, series: [{ color: 'demand', dots: true, points: pubs.map((p) => [p.round_no, p.average_offer]) }] });
   const prog = st.required?.length ? st.decisions.filter((d) => st.required.includes(d.team_id)).length : 0;
-  return html`<main class="projector gt-${t}">
+  return html`<main id="main" tabindex="-1" class="projector gt-${t}">
     <a class="proj-exit" href="#/teach/game/${s.id}">Exit projector view</a>
     <h1>${s.title}</h1>
-    ${s.status === 'lobby' || (t === 'costs' && c.pace === 'self' && s.status === 'running') ? html`<div class="proj-join"><p>Go to</p><p class="proj-url">${siteUrl().replace(/^https?:\/\//, '')}</p>
+    ${s.status === 'lobby' || (isSelfPaced(t, c) && s.status === 'running') ? html`<div class="proj-join"><p>Go to</p><p class="proj-url">${siteUrl().replace(/^https?:\/\//, '')}</p>
       <p>Sign in, join class <strong class="proj-code">${s.join_code}</strong>, then open <strong>${s.title}</strong>.</p>
       <p class="proj-count">${plural(st.players.length, 'player')} in</p></div>` : ''}
-    ${['running', 'paused'].includes(s.status) && t !== 'pd_tournament' && !(t === 'costs' && c.pace === 'self') ? html`<div class="proj-live">
+    ${['running', 'paused'].includes(s.status) && t !== 'pd_tournament' && !isSelfPaced(t, c) ? html`<div class="proj-live">
       ${t === 'costs' ? '' : html`<div class="proj-round">Round <strong>${s.round_no}</strong>${total ? ` of ${total}` : ''}</div>`}
       ${st.round_info?.market_price != null ? html`<p class="proj-price">Market price this round: <strong>${money(st.round_info.market_price, 2)}</strong></p>` : ''}
       ${timerBar(s)}<p class="proj-count">${prog} of ${st.required.length} ${t === 'costs' ? 'have saved work' : 'submitted'}</p></div>` : ''}

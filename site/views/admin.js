@@ -10,13 +10,13 @@ export async function enterAdmin() {
 }
 
 export function renderAdmin() {
-  if (!store.me.is_admin) return html`<main class="page narrow"><h1>Admin</h1><p>Admins only.</p></main>`;
+  if (!store.me.is_admin) return html`<main id="main" tabindex="-1" class="page narrow"><h1>Admin</h1><p>Admins only.</p></main>`;
   const a = store.admin;
-  if (!a) return html`<main class="page"><p class="muted">Loading…</p></main>`;
+  if (!a) return html`<main id="main" tabindex="-1" class="page"><p class="muted">Loading…</p></main>`;
   const pending = a.instructors.filter((i) => i.status === 'pending');
   const others = a.instructors.filter((i) => i.is_admin || i.status === 'approved');
   const declined = a.instructors.filter((i) => !i.is_admin && i.status === 'rejected');
-  return html`<main class="page teach">
+  return html`<main id="main" tabindex="-1" class="page teach">
     <h1>Admin</h1>
     <p class="muted">${a.counts.users} users · ${a.counts.classes} classes · ${a.counts.sessions} games</p>
     <section class="card"><h2>Instructor requests</h2>
@@ -71,7 +71,7 @@ function usersSection() {
       <button type="submit">Search</button>${store.ui.adminSearch ? html`<button type="button" class="link" data-action="admin-search-clear">Show all</button>` : ''}
     </form>
     <p class="small muted">${plural(users.length, 'user')}${users.length >= 300 ? ' (first 300; search to narrow down)' : ''}. Deleting an account removes the person and their game history; classes they teach are deleted too.</p>
-    <div class="scroll"><table class="mini"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Student ID</th><th>Classes</th><th>Last sign-in</th><th></th></tr></thead><tbody>
+    <div class="scroll"><table class="mini"><caption class="sr">All users</caption><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Student ID</th><th scope="col">Classes</th><th scope="col">Last sign-in</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
       ${users.map((u) => html`<tr data-key="${u.id}"><td>${u.name || '–'}</td><td>${u.email}</td><td>${roleOf(u)}</td><td>${u.student_id || '–'}</td><td>${u.classes}</td><td>${when(u.last_sign_in_at)}</td>
         <td>${u.is_admin || u.id === store.me.id ? '' : html`<button class="link danger" data-action="admin-delete-user" data-id="${u.id}" data-name="${u.name || u.email}">Delete</button>`}</td></tr>`)}
     </tbody></table></div></section>`;
@@ -80,7 +80,7 @@ function usersSection() {
 function classesSection() {
   const classes = store.adminClasses || [];
   return html`<section class="card"><h2>All classes</h2>
-    ${classes.length === 0 ? html`<p class="muted">No classes yet.</p>` : html`<div class="scroll"><table class="mini"><thead><tr><th>Class</th><th>Instructor</th><th>Code</th><th>Students</th><th>Games</th><th>Created</th><th></th></tr></thead><tbody>
+    ${classes.length === 0 ? html`<p class="muted">No classes yet.</p>` : html`<div class="scroll"><table class="mini"><caption class="sr">All classes</caption><thead><tr><th scope="col">Class</th><th scope="col">Instructor</th><th scope="col">Code</th><th scope="col">Students</th><th scope="col">Games</th><th scope="col">Created</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
       ${classes.map((c) => html`<tr data-key="${c.id}"><td>${c.name}${c.archived ? html` <span class="chip">archived</span>` : ''}</td><td>${c.instructor}</td><td>${c.join_code}</td><td>${c.students}</td><td>${c.games}</td><td>${when(c.created_at)}</td>
         <td><button class="link danger" data-action="admin-delete-class" data-id="${c.id}" data-name="${c.name}">Delete</button></td></tr>`)}
     </tbody></table></div>`}
