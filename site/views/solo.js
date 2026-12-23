@@ -78,7 +78,7 @@ export function renderSolo(g, c) {
   const done = sl.attempts;
   const kicker = g.session.title.startsWith(GAME_LABELS[g.session.game_type]) ? '' : html`<p class="kicker">${GAME_LABELS[g.session.game_type]}</p>`;
   const next = sl.used + 1;
-  const startBtn = sl.can_start ? html`<div class="row wrap"><button type="button" class="primary big" data-action="solo-start">${done.length === 0 && next === 1
+  const startBtn = sl.can_start ? html`<div class="row wrap start-row"><button type="button" class="primary big" data-action="solo-start">${done.length === 0 && next === 1
     ? (c.practice ? 'Start with the practice round' : 'Start round 1') : `Start attempt ${next}${sl.limit !== null ? ` of ${sl.limit}` : ''}`}</button></div>` : '';
   if (!done.length) {
     return html`${scene(g.session.game_type, c)}<section class="intro">${kicker}<h1>${g.session.title}</h1>

@@ -366,7 +366,7 @@ export const SETTINGS = {
     S('demand_b', 'Demand slope b', 'number', '', { min: 0.1, step: 0.5 }),
     S('demand_a_change', 'Intercept changes between rounds by up to ±%', 'number', 'Each round gets a new demand curve within these limits. 0 = it never changes.', { min: 0, max: 60, step: 5, showIf: self }),
     S('demand_b_change', 'Slope changes between rounds by up to ±%', 'number', '', { min: 0, max: 60, step: 5, showIf: self }),
-    S('demand_noise', 'Random demand shocks', 'number', '0 = demand is exactly as shown.', { min: 0, max: 0.5, step: 0.05 }),
+    S('demand_noise', 'Random demand shocks', 'number', '0 = demand is exactly as shown.', { min: 0, max: 0.5, step: 0.05, showIf: live }),
     S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1, showIf: live }), S('max_quantity', 'Highest allowed quantity', 'number', '', { min: 1, showIf: live }),
     ...onlyLive(display)],
   pd_live: [...teamSettings,

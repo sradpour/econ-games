@@ -179,6 +179,23 @@ test('scenarios: each student has an order of their own and sees all of them bef
   assert.ok(new Set(students.map((w) => orderOf(w)[0])).size >= 12, 'first scenarios are spread over the class');
 });
 
+test('whatever the settings, the best choices score 100 and are always allowed', () => {
+  const tries = { monopoly: { demand_noise: [0.05, 0.5], demand_a: [60, 250], demand_b: [2, 9], demand_a_change: [0, 60], demand_b_change: [0, 60], avoidable_share: [0, 1], fixed_cost: [0, 150], max_price: [5], max_quantity: [20] },
+    competitive: { price_range: [0, 8], price_step: [0.05, 1], above_market_k: [1, 200], market_price: [0, 7, 14], price_noise: [0.2], avoidable_share: [0, 1], max_price: [10, 60], max_quantity: [40, 500] } };
+  let n = 0;
+  for (const type of SOLO_GAMES) for (const [key, values] of Object.entries(tries[type])) for (const v of values) {
+    const cfg = { rounds: 4, [key]: v };
+    if (soloProblem(type, cfg)) continue;
+    n++;
+    for (const seed of scenarioSeeds(type, cfg, 3).slice(0, 3)) {
+      const { log, score } = playAll(type, cfg, seed, useBest);
+      for (const x of log) assert.ok(Math.abs(x.result.profit - x.review.best.profit) < 0.02, `${type} ${key}=${v}`);
+      assert.ok(score.score >= 99.5, `${type} ${key}=${v}: ${score.score}`);
+    }
+  }
+  assert.ok(n >= 25, String(n));
+});
+
 test('an unfinished attempt: rounds not played earn 0; completion grading counts rounds', () => {
   for (const type of SOLO_GAMES) {
     const seed = seeds[1];
