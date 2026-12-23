@@ -2,7 +2,7 @@
 // The server plays the rounds; this file only shows what it sends back.
 import { html, store, setState, on, announce, money, num } from '../lib/dom.js';
 import { playAssignment } from '../lib/api.js';
-import { GAME_LABELS, GAME_INFO } from '../lib/games.js';
+import { GAME_LABELS, GAME_INFO, roundTable } from '../lib/games.js';
 import { attemptLimit } from '../lib/engine.js';
 import { explainBest, soloConfig, withCosts } from '../lib/solo.js';
 import { fmtDue } from '../lib/due.js';
@@ -115,8 +115,8 @@ function playing(g, c, a) {
     <div class="live-grid">
       <div class="col-main">
         <section class="decide card"><h2>${n === 0 ? 'Practice: ' : ''}Set your price and quantity</h2>
-          ${s.game_type === 'monopoly' ? html`<p class="demand-line">This round, buyers want <strong>Q = ${info.demand_a} − ${info.demand_b} × P</strong>. Q is how many ${c.product_plural} they want at price P.</p>` : ''}
           ${costLine(g, c, info)}
+          ${decisionTable(s.game_type, s.game_type === 'monopoly' ? c1 : { ...c1, market_price: info.market_price })}
           ${decisionPanel(g1, c1)}</section>
       </div>
       <div class="col-side">${results.length ? html`${lastResult(g1, c1)}${roundsSoFar(g, c, a)}` : ''}</div>
@@ -124,15 +124,28 @@ function playing(g, c, a) {
     <details class="rules-drawer"><summary>Rules and grading</summary>${rules(g, c0)}${assignmentFacts(g, c)}</details>`;
 }
 
-const marketCell = (t, info) => (t === 'monopoly' ? `${info.demand_a} − ${info.demand_b} × P` : money(info.market_price, 2));
-const marketHead = (t) => (t === 'monopoly' ? 'Buyers want' : 'Market price');
+// This round as a table: what each number of units would bring in and cost.
+function decisionTable(t, c) {
+  const rows = roundTable(t, c), mono = t === 'monopoly', costs = rows[0].total_cost !== undefined;
+  const units = cap(c.product_plural), one = c.product;
+  return html`<h3 class="h4">This round</h3>
+    <p class="small">${mono ? `To sell more ${c.product_plural}, you have to charge less.` : `You can sell any number of ${c.product_plural} at the market price of ${money(c.market_price, 2)}.`}
+      ${costs ? `The last ${mono ? 'two columns compare what' : 'column shows what'} one more ${one} ${mono ? 'adds to your revenue and' : ''} ${mono ? 'to your costs' : 'would cost you'}.` : 'Work out your costs with the worksheet below.'} You can choose numbers between the rows.</p>
+    <div class="scroll"><table class="mini decide-table"><caption class="sr">This round: what each number of ${c.product_plural} would bring in${costs ? ' and cost' : ''}</caption>
+      <thead><tr><th scope="col">${units}</th>${mono ? html`<th scope="col">Highest price that sells them</th>` : ''}<th scope="col">Revenue</th>${costs ? html`<th scope="col">Total cost</th>${mono ? html`<th scope="col">Marginal revenue</th>` : ''}<th scope="col">Marginal cost</th>` : ''}</tr></thead>
+      <tbody>${rows.map((r) => html`<tr><th scope="row">${r.q}</th>${mono ? html`<td>${money(r.price, 2)}</td>` : ''}<td>${money(r.revenue, 0)}</td>${costs ? html`<td>${money(r.total_cost, 0)}</td>${mono ? html`<td>${money(r.marginal_revenue, 2)}</td>` : ''}<td>${money(r.marginal_cost, 2)}</td>` : ''}</tr>`)}</tbody></table></div>`;
+}
+
+// Past rounds: the market price, or how many buyers wanted one at the price the student chose
+const marketCell = (t, info, r) => (t !== 'monopoly' ? money(info.market_price, 2) : r.participated ? num(Math.floor(Math.max(0, info.demand_a - info.demand_b * r.price) + 1e-6)) : '–');
+const marketHead = (t) => (t === 'monopoly' ? 'Buyers wanted' : 'Market price');
 const nm = (n) => (n === 0 ? 'Practice' : n);
 
 function roundsSoFar(g, c, a) {
   const t = g.session.game_type;
   return html`<details class="card history" open><summary>Your rounds so far</summary><div class="scroll"><table class="mini"><caption class="sr">Your rounds so far</caption>
     <thead><tr><th scope="col">Round</th><th scope="col">${marketHead(t)}</th><th scope="col">Your price</th><th scope="col">Made</th><th scope="col">Sold</th><th scope="col">Profit</th></tr></thead>
-    <tbody>${a.rounds.slice().reverse().map(({ round_no, info, result: r }) => html`<tr><th scope="row">${nm(round_no)}</th><td>${marketCell(t, info)}</td><td>${r.participated ? money(r.price, 2) : 'sat out'}</td><td>${num(r.produced)}</td><td>${num(r.sold)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td></tr>`)}</tbody></table></div></details>`;
+    <tbody>${a.rounds.slice().reverse().map(({ round_no, info, result: r }) => html`<tr><th scope="row">${nm(round_no)}</th><td>${marketCell(t, info, r)}</td><td>${r.participated ? money(r.price, 2) : 'sat out'}</td><td>${num(r.produced)}</td><td>${num(r.sold)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td></tr>`)}</tbody></table></div></details>`;
 }
 
 // After an attempt: each choice beside the best one, what to change, and why the best choice is best.
@@ -145,7 +158,7 @@ export function review(g, c, a, numbered = false, open = true) {
     ${costLine(g, c, a.rounds[0].info)}
     <div class="copyable"><div class="scroll"><table class="mini review"><caption class="sr">Attempt ${a.attempt_no}, round by round</caption><thead><tr><th scope="col">Round</th><th scope="col">${marketHead(t)}</th><th scope="col">Your choice</th><th scope="col">Sold</th><th scope="col">Revenue</th><th scope="col">Cost</th><th scope="col">Your profit</th>
       <th scope="col">Best choice</th><th scope="col">Best profit</th></tr></thead>
-      <tbody>${a.rounds.map(({ round_no, info, result: r, review: v }) => html`<tr><th scope="row">${nm(round_no)}</th><td>${marketCell(t, info)}</td><td>${said(r)}</td><td>${num(r.sold)}</td><td>${money(r.revenue, 2)}</td><td>${money(r.total_cost, 2)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td>
+      <tbody>${a.rounds.map(({ round_no, info, result: r, review: v }) => html`<tr><th scope="row">${nm(round_no)}</th><td>${marketCell(t, info, r)}</td><td>${said(r)}</td><td>${num(r.sold)}</td><td>${money(r.revenue, 2)}</td><td>${money(r.total_cost, 2)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td>
         ${v ? html`<td>${bestSaid(v.best)}</td><td>${money(v.best.profit, 2)}</td>` : ''}</tr>`)}</tbody></table></div>${copyButton()}</div>
     <h2 class="h3">How to do better</h2>
     <ul class="why">${a.rounds.map(({ round_no, info, hint, review: v }) => (v ? html`<li><strong>${round_no === 0 ? 'Practice' : `Round ${round_no}`}.</strong> ${hint} ${explainBest(t, c, info, v.best)}</li>` : ''))}</ul>

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeRng, DEFAULTS, normalizeConfig, startGame, resolveStage, benchmarks, isSelfPaced, isSolo, attemptLimit, SELF_PACED_GAMES, SOLO_GAMES } from '../site/lib/engine.js';
+import { roundTable, GAME_INFO, quizFor } from '../site/lib/games.js';
 import { attemptSeed, soloConfig, soloPlan, soloProblem, startSolo, playSolo, soloScore, decisionProblem, bestMonopoly, sitOutProfit, explainBest, scenarioSeeds, withCosts } from '../site/lib/solo.js';
 import { BOT_COUNT, botProfile, botDecide } from '../site/lib/bots.js';
 
@@ -194,6 +195,29 @@ test('whatever the settings, the best choices score 100 and are always allowed',
     }
   }
   assert.ok(n >= 25, String(n));
+});
+
+test('no formula needed: a student who only picks the best row of the table does well', () => {
+  for (const type of SOLO_GAMES) {
+    const scores = seeds.slice(0, 20).map((seed) => playAll(type, { rounds: 8 }, seed, (i) => {
+      const c = soloConfig(type, withCosts({ rounds: 8 }, i));
+      const rows = roundTable(type, type === 'monopoly' ? { ...c, demand_a: i.demand_a, demand_b: i.demand_b } : { ...c, market_price: i.market_price });
+      const best = rows.reduce((a, r) => (r.revenue - r.total_cost > a.revenue - a.total_cost ? r : a));
+      const sitting = sitOutProfit(c);
+      return best.revenue - best.total_cost > sitting ? { price: best.price, quantity: best.q } : { participate: false };
+    }));
+    // Every price in the table really sells the number beside it
+    for (const { log } of scores) for (const x of log) if (x.result.participated) assert.equal(x.result.sold, x.result.produced);
+    const all = scores.map((x) => x.score.score);
+    assert.ok(Math.min(...all) >= 85, `${type} ${all}`);
+  }
+  assert.equal(roundTable('monopoly', { ...soloConfig('monopoly', { difficulty: 'hard' }) })[1].total_cost, undefined, 'hard mode leaves costs to the student');
+});
+
+test('no assignment screen text uses a formula', () => {
+  const c = soloConfig('monopoly', {});
+  assert.ok(!/Q =|× P/.test(GAME_INFO.monopoly.rules(c).join(' ') + quizFor('monopoly', { pace: 'self' }).map((x) => x.q).join(' ')));
+  assert.match(GAME_INFO.monopoly.rules({ ...c, pace: 'live' }).join(' '), /Q = 100 − 5 × P/, 'live games keep their rules text');
 });
 
 test('an unfinished attempt: rounds not played earn 0; completion grading counts rounds', () => {

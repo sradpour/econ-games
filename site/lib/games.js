@@ -1,5 +1,5 @@
 // Game catalogue: descriptions, instructor settings and comprehension checks.
-import { DEFAULTS, GAME_LABELS, normalizeConfig, variableCost, marginalProduct, fixedMarketPrice, costsModel } from './engine.js';
+import { DEFAULTS, GAME_LABELS, normalizeConfig, variableCost, marginalCost, marginalProduct, fixedMarketPrice, costsModel } from './engine.js';
 
 export { GAME_LABELS, normalizeConfig };
 export const MARKETS = ['competitive', 'monopolistic', 'oligopoly', 'monopoly'];
@@ -68,6 +68,24 @@ const cap = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1);
 const a_an = (w) => (/^[aeiou]/i.test(w) ? 'an' : 'a');
 export const rentOf = (c) => c.fixed_cost * (1 - c.avoidable_share);
 export const equipmentOf = (c) => c.fixed_cost * c.avoidable_share;
+/**
+ * The table a student decides from in an assignment, so no formula is needed. Monopoly: the highest price that sells each
+ * quantity, and what it brings in. Perfect competition: the same at the market price. Costs are left out in hard mode.
+ */
+export function roundTable(gameType, c) {
+  const mono = gameType === 'monopoly', hard = c.difficulty === 'hard';
+  const top = mono ? c.demand_a : 121;
+  const step = [10, 20, 25, 50, 100, 200, 500].find((x) => top / x <= 14) || 1000;
+  const rows = [];
+  for (let q = 0; q < top; q += step) {
+    // Rounded down to the cent, so the price shown really does sell that many
+    const price = mono ? Math.min(c.max_price, Math.floor(((c.demand_a - q) / c.demand_b) * 100 + 1e-6) / 100) : c.market_price;
+    rows.push({ q, price, revenue: q * price,
+      ...(hard ? {} : { ...(mono ? { marginal_revenue: (c.demand_a - 2 * q) / c.demand_b } : {}), total_cost: c.fixed_cost + variableCost(q, c), marginal_cost: marginalCost(q, c) }) });
+  }
+  return rows;
+}
+
 /** In an assignment whose costs differ by attempt, exact costs exist only once an attempt has started. */
 const costsVary = (c) => c.pace === 'self' && c.cost_change > 0 && c.scenarios > 1 && !c.costs_known;
 export function productionLines(c) {
@@ -135,7 +153,7 @@ export const GAME_INFO = {
     rules: (c) => [
       `You run the only ${c.business} in town, so the whole demand curve is yours.`,
       ...(c.pace === 'self' ? [
-        `Each round has its own demand curve. It looks like Q = ${c.demand_a} − ${c.demand_b} × P, with different numbers. Q is how many ${c.product_plural} buyers want at price P.`,
+        `What buyers want changes every round. A table shows the highest price at which you can sell each number of ${c.product_plural}. To sell more, you have to charge less.`,
       ] : [`Buyers want Q = ${c.demand_a} − ${c.demand_b} × P ${c.product_plural} at price P.`]),
       `Each round choose a price and how many ${c.product_plural} to make. You sell the smaller of what you make and what buyers want at your price.`,
       ...productionLines(c),
@@ -491,7 +509,8 @@ export function quizFor(gameType, cfg) {
       const p = Math.round(c.demand_a / c.demand_b / 2);
       const q = Math.max(0, c.demand_a - c.demand_b * p);
       return [
-        Q(`Demand is Q = ${c.demand_a} − ${c.demand_b} × P. At a price of $${p}, how many units can you sell?`, q,
+        c.pace === 'self' ? Q(`The table says the highest price that sells 40 ${c.product_plural} is $12. You make 50 and charge $12 each. How many do you sell?`, 40, [50, 10, 90])
+          : Q(`Demand is Q = ${c.demand_a} − ${c.demand_b} × P. At a price of $${p}, how many units can you sell?`, q,
           uniq(q, [c.demand_a, q * 2, Math.round(q / 2), c.demand_a - p])),
         Q('You set a price and produce more than buyers want at that price. What happens to the extra units?', 'You pay for them but they go unsold',
           ['They sell at a lower price', 'They carry over to next round', 'You are not charged for them']),

@@ -892,7 +892,8 @@ dialog.confirm .row { justify-content: flex-end; }
 .facts dt { font-weight: 800; } .facts dd { margin: 0; }
 .solo-progress { font-size: 1.05rem; }
 progress.rounds { display: block; width: min(100%, 420px); height: 14px; margin: 0 0 18px; accent-color: var(--pink-text); }
-.demand-line { font-size: 1.1rem; }
+.decide-table th, .decide-table td { padding: 3px 5px; }
+.decide-table thead th { vertical-align: bottom; }
 .why { padding-left: 1.2em; display: grid; gap: 8px; } .why li { max-width: 68ch; }
 .review td, .review th { white-space: nowrap; }
 .g-ready { color: var(--neg); } .g-mine { color: var(--ink); }
