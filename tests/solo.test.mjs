@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeRng, DEFAULTS, normalizeConfig, startGame, resolveStage, benchmarks, isSelfPaced, isSolo, attemptLimit, SELF_PACED_GAMES, SOLO_GAMES } from '../site/lib/engine.js';
-import { roundTable, GAME_INFO, quizFor, customersAt, equationNote } from '../site/lib/games.js';
+import { roundTable, GAME_INFO, quizFor, quizTable, STORIES, customersAt, equationNote } from '../site/lib/games.js';
 import { attemptSeed, soloConfig, soloPlan, soloProblem, startSolo, playSolo, soloScore, decisionProblem, bestMonopoly, sitOutProfit, explainBest, scenarioSeeds, withCosts } from '../site/lib/solo.js';
 import { BOT_COUNT, botProfile, botDecide } from '../site/lib/bots.js';
 
@@ -22,6 +22,7 @@ function playAll(type, cfg, seed, choose, opts = {}) {
 }
 const useBest = (_i, best) => (best.participate ? { price: best.price, quantity: best.quantity } : { participate: false });
 const sitOut = () => ({ participate: false });
+const RIVALS = ['oligopoly', 'monopolistic'];
 const PLAIN = ['monopoly', 'competitive']; // no rivals: every round's best answer is known before it starts
 const seeds = scenarioSeeds('monopoly', { scenarios: 40 }, 12345);
 
@@ -221,6 +222,39 @@ test('no assignment screen text uses a formula', () => {
   assert.match(GAME_INFO.monopoly.rules({ ...c, pace: 'live' }).join(' '), /Q = 100 − 5 × P/, 'live games keep their rules text');
 });
 
+test('quick checks: answers are read from a table; only hard mode asks for a calculation', () => {
+  for (const type of ['monopoly', 'competitive', 'oligopoly', 'monopolistic']) for (const story of Object.values(STORIES)) for (const extra of [{}, { pace: 'self' }, { wage: 22, fixed_cost: 180, demand_a: 140, demand_b: 7 }]) {
+    if (RIVALS.includes(type) && extra.pace) continue; // their own test below
+    const cfg = { ...story, ...extra }, t = quizTable(type, cfg), items = quizFor(type, cfg);
+    assert.equal(t.rows.length, 5);
+    for (const q of items) {
+      assert.ok(!/ × | = |hour of labor would add/.test(q.q), q.q);
+      assert.equal(new Set(q.options).size, 4, `${q.q} ${q.options}`);
+      assert.ok(q.options.includes(q.answer));
+    }
+    const read = items.find((q) => /What does one more/.test(q.q)), units = Number(/making (\d+)/.exec(read.q)[1]);
+    assert.equal(read.answer, t.rows.find((r) => r[0] === units).at(-1), 'the answer is in the table');
+    if (type !== 'monopoly') continue;
+    const top = items[0], n = Number(/sell (\d+)/.exec(top.q)[1]);
+    assert.equal(top.answer, t.rows.find((r) => r[0] === n)[1]);
+    const [, price, made] = /charge (\$[\d.]+) and make (\d+)/.exec(items[1].q), row = t.rows.find((r) => r[1] === price);
+    assert.equal(items[1].answer, String(row[0])); assert.ok(Number(made) > row[0]);
+  }
+  assert.equal(quizTable('competitive', { difficulty: 'hard' }), null);
+  assert.equal(quizTable('monopoly', { difficulty: 'hard' }).head.length, 2, 'demand only: costs are the student’s work');
+  assert.equal(quizTable('pd_live', {}), null);
+});
+
+test('quick checks with rivals: the table is the one students decide from', () => {
+  for (const type of RIVALS) for (const difficulty of ['normal', 'hard']) {
+    const cfg = { pace: 'self', difficulty }, t = quizTable(type, cfg), items = quizFor(type, cfg);
+    assert.deepEqual(t.head.slice(0, 3), ['Your price', 'Customers', 'Revenue']);
+    const q = items.find((x) => /how many customers would you get/.test(x.q)), price = /\$[\d.]+/.exec(q.q)[0];
+    assert.equal(q.answer, String(t.rows.find((r) => r[0] === price)[1]));
+    for (const x of items) { assert.equal(new Set(x.options).size, 4, x.q); if (difficulty === 'normal') assert.ok(!/ × | = |hour of labor would add/.test(x.q), x.q); }
+  }
+});
+
 test('an unfinished attempt: rounds not played earn 0; completion grading counts rounds', () => {
   for (const type of PLAIN) {
     const seed = seeds[1];
@@ -304,7 +338,6 @@ test('computer players: every game type can be played out from a seed, the same 
 // ---------------------------------------------------------------------------
 // Computer rivals: oligopoly and monopolistic competition
 
-const RIVALS = ['oligopoly', 'monopolistic'];
 /** Plays a whole attempt. pick({ info, c, r, rng, state }) → decision */
 function playRivals(type, cfg, seed, pick, practice = false) {
   const rng = makeRng(seed ^ 99);

@@ -1,5 +1,5 @@
 // Game catalogue: descriptions, instructor settings and comprehension checks.
-import { DEFAULTS, GAME_LABELS, normalizeConfig, variableCost, marginalCost, marginalProduct, laborHours, fixedMarketPrice, costsModel } from './engine.js';
+import { DEFAULTS, GAME_LABELS, normalizeConfig, variableCost, marginalCost, marginalProduct, laborHours, fixedMarketPrice, benchmarks, costsModel } from './engine.js';
 import { hasRivals, rivalCount, outlook, roundConfig, brandAfter } from './rivals.js';
 
 export { GAME_LABELS, normalizeConfig };
@@ -200,7 +200,7 @@ export const GAME_INFO = {
       `You run the only ${c.business} in town, so the whole demand curve is yours.`,
       ...(c.pace === 'self' ? [
         `What buyers want changes every round. A table shows the highest price at which you can sell each number of ${c.product_plural}. To sell more, you have to charge less.`,
-      ] : [`Buyers want Q = ${c.demand_a} − ${c.demand_b} × P ${c.product_plural} at price P.`]),
+      ] : [`Buyers want fewer ${c.product_plural} when you charge more. (As an equation: Q = ${c.demand_a} − ${c.demand_b} × P.)`]),
       `Each round choose a price and how many ${c.product_plural} to make. You sell the smaller of what you make and what buyers want at your price.`,
       ...productionLines(c),
       ...(c.pace === 'self' ? soloTerms(c) : []),
@@ -530,10 +530,43 @@ function shuffle(a) { const b = a.slice(); for (let i = b.length - 1; i > 0; i--
 const m = (v) => money2(Math.round(v * 100) / 100);
 const uniq = (answer, list) => [...new Set(list.map(String))].filter((x) => x !== String(answer)).slice(0, 3);
 
+const whole = (v) => `$${Math.round(v).toLocaleString('en-US')}`;
+const cents = (v) => `${v < 0 ? '−' : ''}$${Math.abs(v).toFixed(2)}`;
+/**
+ * The small table the quick check asks about, so students read their answers instead of calculating them.
+ * Returns { note, head, rows } or null (games without costs, and hard mode, where working costs out is the point).
+ */
+export function quizTable(gameType, cfg) {
+  if (!MARKETS.includes(gameType)) return null;
+  const c = normalizeConfig(gameType, cfg), hard = c.difficulty === 'hard', mono = gameType === 'monopoly';
+  const Units = c.product_plural.charAt(0).toUpperCase() + c.product_plural.slice(1);
+  if (c.pace === 'self' && hasRivals(gameType)) {
+    // The table students decide from, for a made-up round
+    const n = rivalCount(gameType), info = { buyers: Math.round(c.buyers_per_firm * (n + 1)), my_brand: 0, rivals: Array.from({ length: n }, () => ({ price: Math.round(benchmarks(gameType, c, n + 1).nash_price), brand: 0 })) };
+    const rows = priceTable(gameType, c, info, 0).slice(3, 8).map((r) => ({ price: cents(r.price), q: r.q, revenue: whole(r.revenue), total: hard ? null : whole(r.total_cost) }));
+    return rows.length < 4 ? null : { data: rows, rivals: true, note: "An example, if your rivals charge the same as last round. Your numbers in the game will be different.",
+      head: ['Your price', 'Customers', 'Revenue', ...(hard ? [] : ['Total cost'])], rows: rows.map((r) => [r.price, r.q, r.revenue, ...(hard ? [] : [r.total])]) };
+  }
+  if (hard && !mono) return null;
+  const all = roundTable(mono ? 'monopoly' : 'competitive', { ...c, market_price: 0 }).filter((r) => r.q > 0 && (!mono || r.price > 0));
+  if (all.length < 4) return null;
+  const from = Math.max(0, Math.min(all.length - 5, Math.floor(all.length / 2) - 2));
+  const rows = all.slice(from, from + 5).map((r) => ({ q: r.q, price: cents(r.price), total: hard ? null : cents(r.total_cost), mc: hard ? null : cents(r.marginal_cost) }));
+  return {
+    data: rows, note: costsVary(c) || c.pace === 'self' ? 'An example. Your numbers in the game will be different.' : 'You can see your full cost table during the game.',
+    head: [Units, ...(mono ? ['Highest price that sells them'] : []), ...(hard ? [] : ['Total cost', `Marginal cost (one more ${c.product})`])],
+    rows: rows.map((r) => [r.q, ...(mono ? [r.price] : []), ...(hard ? [] : [r.total, r.mc])]),
+  };
+}
+
 export function quizFor(gameType, cfg) {
   const c = normalizeConfig(gameType, cfg);
+  const shown = quizTable(gameType, cfg), table = shown?.data;
   const sitOut = c.fixed_cost * (1 - c.avoidable_share);
+  const others = (key, i) => uniq(table[i][key], table.map((r) => r[key]));
   const mcQ = () => {
+    // Read it from the table: only hard mode asks students to work costs out
+    if (table && table[0].mc) return Q(`Look at the table. You are making ${table[2].q} ${c.product_plural}. What does one more ${c.product} cost you?`, table[2].mc, uniq(table[2].mc, [table[1].mc, table[3].mc, table[2].total]));
     if (!c.wage) {
       const mc50 = c.mc_intercept + c.mc_slope * 50;
       return Q('What does it cost you to make the 50th unit (its marginal cost)?', m(mc50), uniq(m(mc50), [m(c.mc_intercept), m(variableCost(50, c)), m(mc50 * 2)]));
@@ -551,6 +584,11 @@ export function quizFor(gameType, cfg) {
     uniq(m(sitOut), [m(0), m(c.fixed_cost), m(c.fixed_cost * 2)]));
   const mpQ = () => Q(`Why does each extra ${c.product} cost more to make than the last?`, 'Each extra hour of labor adds fewer units than the one before',
     ['The wage goes up every hour', `The price of ${c.material_name} rises as you buy more`, 'Rent goes up when you produce more']);
+  const rivalQs = () => (shown?.rivals ? [
+    Q(`Look at the table. If your rivals charge the same as last round, how many customers would you get at ${table[1].price}?`, table[1].q, uniq(table[1].q, table.map((r) => r.q))),
+    Q('The table assumes your rivals charge the same as last round. What happens if they charge less?', 'You get fewer customers than the table shows',
+      ['You get more customers than the table shows', 'Nothing changes', 'Your price drops automatically']),
+  ] : []);
   switch (gameType) {
     case 'competitive':
       return [mcQ(),
@@ -563,7 +601,7 @@ export function quizFor(gameType, cfg) {
           ['You are paid the market price instead', 'You sell nothing', 'You sell more than you made'])]),
         sitQ(), mpQ()];
     case 'monopolistic':
-      return [mcQ(),
+      return [...(shown?.rivals ? rivalQs() : [mcQ()]),
         Q('What does spending on branding do?', 'Costs money now; builds a brand that makes customers like you more and care less about price, fading over time',
           ['Lowers your marginal cost', 'Guarantees you sell everything you produce', 'Has an effect only in the round you spend it']),
         Q('You produce 50 units but 70 customers want your product. How many do you sell?', '50', ['70', '60', '0'])];
@@ -573,14 +611,15 @@ export function quizFor(gameType, cfg) {
           ['A quantity you choose', 'The same as every other firm', 'As many as you can afford']),
         Q('Your price is a bit higher than your rivals\'. What happens?', 'You still sell some, but fewer than they do',
           ['You sell nothing', 'You sell more because you look premium', 'Your price is lowered automatically']),
-        mcQ()];
+        ...(shown?.rivals ? rivalQs() : [mcQ()])];
     case 'monopoly': {
       const p = Math.round(c.demand_a / c.demand_b / 2);
       const q = Math.max(0, c.demand_a - c.demand_b * p);
       return [
-        c.pace === 'self' ? Q(`The table says the highest price that sells 40 ${c.product_plural} is $12. You make 50 and charge $12 each. How many do you sell?`, 40, [50, 10, 90])
-          : Q(`Demand is Q = ${c.demand_a} − ${c.demand_b} × P. At a price of $${p}, how many units can you sell?`, q,
-          uniq(q, [c.demand_a, q * 2, Math.round(q / 2), c.demand_a - p])),
+        ...(table ? [Q(`Look at the table. What is the highest price at which you can sell ${table[1].q} ${c.product_plural}?`, table[1].price, others('price', 1)),
+          Q(`You charge ${table[2].price} and make ${table[3].q} ${c.product_plural}. How many do you sell?`, table[2].q, uniq(table[2].q, [table[3].q, table[3].q - table[2].q, table[2].q + table[3].q]))]
+          : [Q(`Demand is Q = ${c.demand_a} − ${c.demand_b} × P. At a price of $${p}, how many units can you sell?`, q,
+          uniq(q, [c.demand_a, q * 2, Math.round(q / 2), c.demand_a - p]))]),
         Q('You set a price and produce more than buyers want at that price. What happens to the extra units?', 'You pay for them but they go unsold',
           ['They sell at a lower price', 'They carry over to next round', 'You are not charged for them']),
         mcQ()];
