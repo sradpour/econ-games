@@ -885,6 +885,7 @@ dialog.confirm .row { justify-content: flex-end; }
 .field { display: grid; gap: 6px; align-content: start; }
 
 /* Assignments */
+.quiz-table { padding: 12px 16px; margin: 0 0 16px; }
 .start-row { margin: 0 0 22px; }
 .facts { display: grid; gap: 0; margin: 0 0 18px; border: 3px solid var(--ink); border-radius: 14px; background: #fff; overflow: hidden; }
 .facts > div { display: grid; grid-template-columns: 9.5em 1fr; gap: 4px 12px; padding: 9px 14px; border-top: 1.5px dashed var(--line); }

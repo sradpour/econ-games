@@ -1,6 +1,6 @@
 import { html, store, setState, setUi, on, toast, announce, rerender, plural } from '../lib/dom.js';
 import { rpc, watchSession } from '../lib/api.js';
-import { GAME_LABELS, GAME_INFO, quizFor, normalizeConfig } from '../lib/games.js';
+import { GAME_LABELS, GAME_INFO, quizFor, quizTable, normalizeConfig } from '../lib/games.js';
 import { syncClock, focusHeading } from '../app.js';
 import { isSelfPaced } from '../lib/engine.js';
 import { statusChip } from './student.js';
@@ -207,6 +207,7 @@ function quiz(g, cfg) {
     ${rulesList(s, cfg)}
     <h2>Quick check</h2>
     <p class="muted">Answer these to unlock the game.</p>
+    ${quizTableView(quizTable(s.game_type, cfg))}
     <form data-action="check-quiz" class="stack">
       ${qz.items.map((item, i) => {
         const chosen = qz.answers[i];
@@ -223,6 +224,11 @@ function quiz(g, cfg) {
     </form>
   </section>`;
 }
+/** The table the questions ask about */
+const quizTableView = (t) => (t ? html`<div class="card quiz-table"><div class="scroll"><table class="mini"><caption class="sr">Table for the quick check</caption>
+    <thead><tr>${t.head.map((h) => html`<th scope="col">${h}</th>`)}</tr></thead>
+    <tbody>${t.rows.map((r) => html`<tr>${r.map((v, i) => (i === 0 ? html`<th scope="row">${v}</th>` : html`<td>${v}</td>`))}</tr>`)}</tbody></table></div>
+    <p class="small muted">${t.note}</p></div>` : '');
 on('quiz-pick', (el) => {
   const qz = store.ui.quiz;
   qz.answers[el.dataset.i] = el.value;
