@@ -260,6 +260,7 @@ export function normalizeConfig(gameType, cfg = {}) {
       out.rounds = clamp(Math.round(out.rounds), 3, 30);
       if (gameType === 'competitive') out.market_rule = 'fixed';
       if (gameType === 'monopoly') {
+        out.demand_noise = 0; // demand is exactly as shown, or the best choice could not score 100
         out.demand_a_change = clamp(out.demand_a_change, 0, 60);
         out.demand_b_change = clamp(out.demand_b_change, 0, 60);
       }

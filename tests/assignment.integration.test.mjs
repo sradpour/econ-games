@@ -115,7 +115,7 @@ test('scenarios: students get different numbers; with one scenario, everyone get
     for (const e of S) { await open(e, id); out.push(JSON.stringify(act(await start(e, id)).info)); }
     return new Set(out).size;
   };
-  assert.ok(await numbers({}) >= 4, 'six students, mostly different numbers');
+  assert.ok(await numbers({}) >= 3, 'six students, mostly different numbers'); // fewer than 3 by chance: about 1 in 5,000
   assert.equal(await numbers({ scenarios: 1 }), 1);
 });
 

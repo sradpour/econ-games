@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeRng, DEFAULTS, normalizeConfig, startGame, resolveStage, benchmarks, isSelfPaced, isSolo, attemptLimit, SELF_PACED_GAMES, SOLO_GAMES } from '../site/lib/engine.js';
+import { roundTable, GAME_INFO, quizFor } from '../site/lib/games.js';
 import { attemptSeed, soloConfig, soloPlan, soloProblem, startSolo, playSolo, soloScore, decisionProblem, bestMonopoly, sitOutProfit, explainBest, scenarioSeeds, withCosts } from '../site/lib/solo.js';
 import { BOT_COUNT, botProfile, botDecide } from '../site/lib/bots.js';
 
@@ -177,6 +178,46 @@ test('scenarios: each student has an order of their own and sees all of them bef
   assert.equal(attemptSeed('monopoly', {}, 77, 'x', 21), attemptSeed('monopoly', {}, 77, 'x', 1));
   assert.equal(new Set(students.map((w) => orderOf(w).join())).size, 30);
   assert.ok(new Set(students.map((w) => orderOf(w)[0])).size >= 12, 'first scenarios are spread over the class');
+});
+
+test('whatever the settings, the best choices score 100 and are always allowed', () => {
+  const tries = { monopoly: { demand_noise: [0.05, 0.5], demand_a: [60, 250], demand_b: [2, 9], demand_a_change: [0, 60], demand_b_change: [0, 60], avoidable_share: [0, 1], fixed_cost: [0, 150], max_price: [5], max_quantity: [20] },
+    competitive: { price_range: [0, 8], price_step: [0.05, 1], above_market_k: [1, 200], market_price: [0, 7, 14], price_noise: [0.2], avoidable_share: [0, 1], max_price: [10, 60], max_quantity: [40, 500] } };
+  let n = 0;
+  for (const type of SOLO_GAMES) for (const [key, values] of Object.entries(tries[type])) for (const v of values) {
+    const cfg = { rounds: 4, [key]: v };
+    if (soloProblem(type, cfg)) continue;
+    n++;
+    for (const seed of scenarioSeeds(type, cfg, 3).slice(0, 3)) {
+      const { log, score } = playAll(type, cfg, seed, useBest);
+      for (const x of log) assert.ok(Math.abs(x.result.profit - x.review.best.profit) < 0.02, `${type} ${key}=${v}`);
+      assert.ok(score.score >= 99.5, `${type} ${key}=${v}: ${score.score}`);
+    }
+  }
+  assert.ok(n >= 25, String(n));
+});
+
+test('no formula needed: a student who only picks the best row of the table does well', () => {
+  for (const type of SOLO_GAMES) {
+    const scores = seeds.slice(0, 20).map((seed) => playAll(type, { rounds: 8 }, seed, (i) => {
+      const c = soloConfig(type, withCosts({ rounds: 8 }, i));
+      const rows = roundTable(type, type === 'monopoly' ? { ...c, demand_a: i.demand_a, demand_b: i.demand_b } : { ...c, market_price: i.market_price });
+      const best = rows.reduce((a, r) => (r.revenue - r.total_cost > a.revenue - a.total_cost ? r : a));
+      const sitting = sitOutProfit(c);
+      return best.revenue - best.total_cost > sitting ? { price: best.price, quantity: best.q } : { participate: false };
+    }));
+    // Every price in the table really sells the number beside it
+    for (const { log } of scores) for (const x of log) if (x.result.participated) assert.equal(x.result.sold, x.result.produced);
+    const all = scores.map((x) => x.score.score);
+    assert.ok(Math.min(...all) >= 85, `${type} ${all}`);
+  }
+  assert.equal(roundTable('monopoly', { ...soloConfig('monopoly', { difficulty: 'hard' }) })[1].total_cost, undefined, 'hard mode leaves costs to the student');
+});
+
+test('no assignment screen text uses a formula', () => {
+  const c = soloConfig('monopoly', {});
+  assert.ok(!/Q =|× P/.test(GAME_INFO.monopoly.rules(c).join(' ') + quizFor('monopoly', { pace: 'self' }).map((x) => x.q).join(' ')));
+  assert.match(GAME_INFO.monopoly.rules({ ...c, pace: 'live' }).join(' '), /Q = 100 − 5 × P/, 'live games keep their rules text');
 });
 
 test('an unfinished attempt: rounds not played earn 0; completion grading counts rounds', () => {
