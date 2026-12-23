@@ -116,9 +116,9 @@ export function renderPlay() {
         <p class="small muted">Switching starts the demo over.</p></div>` : ''}` : html`<a class="back" href="#/">← ${s.class_name}</a>`}
     ${s.closes_at && s.status !== 'finished' && !g.demo ? dueBanner(g) : ''}
     ${!g.joined ? intro(g, cfg)
+      : g.solo && (s.status === 'finished' || g.me.passed_check) ? renderSolo(g, cfg) // closed or not: the student's own score and review
       : s.status === 'finished' ? finished(g, cfg)
       : !g.me.passed_check ? quiz(g, cfg)
-      : g.solo ? renderSolo(g, cfg)
       : s.status === 'lobby' ? lobby(g, cfg)
       : s.team_mode === 'teams' && !g.me.team_id ? lateTeams(g)
       : live(g, cfg)}
