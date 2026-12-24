@@ -109,6 +109,7 @@ function startValues(g, c) {
 }
 
 function typicalPriceBox(g, c) {
+  if (g.predict) return ''; // an assignment with computer rivals shows their prices instead
   const typical = typicalPrice(g, c);
   if (typical === null) return '';
   if (g.session.game_type === 'competitive' && c.market_rule !== 'cheapest') {
@@ -189,6 +190,14 @@ function preview(g, c, p) {
   if (!(price > 0)) return html`<div class="preview muted">Enter a price to see what you would earn.</div>`;
   if (t === 'oligopoly') {
     const r = lastRes(g);
+    if (g.predict) {
+      // Assignment: a forecast if rivals keep last round's prices, and what a fifth more or fewer customers would mean
+      const n0 = g.predict(price);
+      const rows = [[Math.round(n0 * 0.8), 'a fifth fewer'], [n0, 'rivals keep their prices'], [Math.round(n0 * 1.2), 'a fifth more']];
+      return html`<div class="preview"><p class="pv-title">At ${money(price, 2)}, your profit if customers buy…</p>
+        <div class="scroll"><table class="mini"><caption class="sr">Your profit at this price, by units sold</caption><thead><tr><th scope="col">${cap(unit)} sold</th><th scope="col">Revenue</th><th scope="col">Cost</th><th scope="col">Profit</th></tr></thead>
+        <tbody>${rows.map(([n, why], i) => { const cost = c.fixed_cost + variableCost(n, c); return html`<tr class="${i === 1 ? 'hl' : ''}"><th scope="row">${n} <span class="small">(${why})</span></th><td>${money(price * n)}</td><td>${money(cost)}</td><td class="${price * n - cost < 0 ? 'neg' : 'pos'}">${money(price * n - cost)}</td></tr>`; })}</tbody></table></div></div>`;
+    }
     const guesses = [...new Set([r?.sold, 40, 60, 80, 100].filter((x) => Number.isFinite(x) && x > 0))].sort((a, b2) => a - b2);
     return html`<div class="preview"><p class="pv-title">At ${money(price, 2)}, your profit if customers buy…</p>
       <div class="scroll"><table class="mini"><caption class="sr">Your profit at this price, by units sold</caption><thead><tr><th scope="col">${cap(unit)} sold</th><th scope="col">Revenue</th><th scope="col">Cost</th><th scope="col">Profit</th></tr></thead><tbody>
@@ -203,10 +212,15 @@ function preview(g, c, p) {
     sold = Math.min(q, Math.floor(D));
     extra = html`<p>Buyers want <strong>${num(D)}</strong> ${unit} at this price, so you sell <strong>${num(sold)}</strong>${q > D ? html` and <span class="neg">${num(q - sold)} go unsold</span>` : ''}.</p>`;
   }
+  if (t === 'monopolistic' && g.predict) {
+    const D = g.predict(price, b);
+    sold = Math.min(q, D);
+    extra = html`<p>If rivals keep last round's prices, <strong>${num(D)}</strong> customers want one at this price, so you would sell <strong>${num(sold)}</strong>${q > D ? html` and <span class="neg">${num(q - sold)} would go unsold</span>` : q < D ? html`, and ${num(D - q)} would leave without one` : ''}.</p>`;
+  }
   const rev = price * sold;
   const hours = laborHours(q, c);
   return html`<div class="preview">
-    ${t === 'monopoly' ? extra : html`<p class="pv-title">If you sell all ${num(q)} ${unit} at ${money(price, 2)}:</p>`}
+    ${extra || html`<p class="pv-title">If you sell all ${num(q)} ${unit} at ${money(price, 2)}:</p>`}
     <dl class="pv">
       <div><dt>Revenue</dt><dd>${money(rev)}</dd></div>
       <div><dt>Total cost</dt><dd>${money(cost)}</dd></div>
@@ -232,8 +246,13 @@ function previewHard(g, c, p) {
     sold = Math.min(q, Math.floor(D));
     extra = html`<p>Buyers want <strong>${num(D)}</strong> ${unit} at this price, so you would sell <strong>${num(sold)}</strong>.</p>`;
   }
+  if (t === 'monopolistic' && g.predict) {
+    const D = g.predict(price, Number(p.branding || 0));
+    sold = Math.min(q, D);
+    extra = html`<p>If rivals keep last round's prices, <strong>${num(D)}</strong> customers want one at this price, so you would sell <strong>${num(sold)}</strong>.</p>`;
+  }
   return html`<div class="preview">${extra}
-    <dl class="pv"><div><dt>Revenue${t === 'monopoly' ? '' : ` if you sell all ${num(q)}`}</dt><dd>${money(price * sold)}</dd></div></dl>
+    <dl class="pv"><div><dt>Revenue${extra ? '' : ` if you sell all ${num(q)}`}</dt><dd>${money(price * sold)}</dd></div></dl>
     <p class="hint">Hard mode: work out your costs and profit with the worksheet below.</p></div>`;
 }
 

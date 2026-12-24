@@ -1,6 +1,6 @@
 // Demo mode: play any game alone in the browser against simulated players.
 // Uses the same engine as real games; nothing is sent to the server.
-import { startGame, resolveStage, normalizeConfig, benchmarks, attemptLimit, GAME_LABELS } from './engine.js';
+import { startGame, resolveStage, normalizeConfig, benchmarks, attemptLimit, reflectionQuestions, wordCount, GAME_LABELS } from './engine.js';
 import { soloConfig, attemptSeed, startSolo, playSolo, decisionProblem } from './solo.js';
 import { BOT_COUNT, botProfile, botDecide, fairShare, pickOne } from './bots.js';
 import { store, rerender } from './dom.js';
@@ -184,7 +184,9 @@ export function startSoloDemo(gameType, config = {}, { title, back, note } = {})
   demo = null;
   const c = soloConfig(gameType, config);
   trial = { type: gameType, config: c, title: title || `${GAME_LABELS[gameType]} assignment (demo)`, back: back || '#/demo', note,
-    seed: Math.floor(Math.random() * 4294967296), joined: false, passed: false, attempts: [], limit: attemptLimit(c) };
+    seed: Math.floor(Math.random() * 4294967296), joined: false, passed: false, attempts: [], limit: attemptLimit(c),
+    questions: Object.fromEntries(reflectionQuestions(c).map((q) => [q.key, q.text])), refl: { draft: {}, answers: null, submitted_at: null } };
+  store.ui.refl = null;
   store.ui.quiz = null;
   publishTrial();
 }
@@ -211,6 +213,17 @@ export function soloDemoAct({ action, round_no, decision }) {
   }
   return { played, solo: trialState() };
 }
+const trialReflection = () => ({ questions: trial.questions, ready: trial.attempts.some((a) => a.status === 'submitted'), open: true, ...trial.refl });
+/** The same checks the database makes when a student saves or submits answers. */
+export function soloDemoReflect(answers, submit, min) {
+  if (submit) for (const k of Object.keys(trial.questions).sort()) {
+    const n = wordCount(answers[k]);
+    if (!n) throw new Error('Answer every question before you submit.');
+    if (n < min) throw new Error(`Answer ${k.slice(1)} has ${n} words. It needs at least ${min}.`);
+  }
+  trial.refl = submit ? { draft: answers, answers, submitted_at: new Date().toISOString() } : { ...trial.refl, draft: answers };
+  return trialReflection();
+}
 function trialState() {
   const t = trial;
   const active = t.attempts.some((a) => a.status === 'active');
@@ -227,6 +240,7 @@ function publishTrial() {
       stage_ends_at: null, team_mode: 'individual', team_cap: 1, class_name: 'Demo', player_count: 1, self_paced: true, open_for_me: true, attempt_limit: t.limit, closes_at: null },
     joined: t.joined, me: { passed_check: t.passed, team_id: 'me', is_captain: true, required: true, decision: null },
     team: { id: 'me', name: 'You', members: [{ name: 'You', is_me: true }] }, results: [], public: [], outputs: {}, solo: trialState(),
+    ...(Object.keys(t.questions).length ? { reflection: trialReflection() } : {}),
   };
   rerender();
 }

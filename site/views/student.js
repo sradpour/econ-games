@@ -73,7 +73,7 @@ function myStatus(s) {
   const m = s.mine;
   if (s.game_type === 'pd_tournament' && ['in_progress', 'incomplete'].includes(m.status)) return 'Draft only: not entered';
   if (m.status === 'in_progress' && m.round !== null && m.round !== undefined) return m.round === 0 ? 'In progress: practice round' : `In progress: round ${m.round}`;
-  return `${MINE[m.status]}${m.score !== null && m.score !== undefined ? `, ${Math.round(m.score * 10) / 10}%` : ''}`;
+  return `${MINE[m.status]}${m.score !== null && m.score !== undefined ? `, ${Math.round(m.score * 10) / 10}%` : ''}${m.questions_left ? '. Questions left to answer' : ''}`;
 }
 const tracked = (s) => s.mine && (s.self_paced || (s.closes_at && s.status !== 'lobby'));
 

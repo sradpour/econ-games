@@ -13,6 +13,9 @@ export function dueText(iso, now = Date.now()) {
   return new Date(iso).getTime() <= now ? 'Due date passed' : `Due ${fmtDue(iso)}`;
 }
 
+/** "Dec 23, 4:20 PM" */
+export const shortWhen = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–');
+
 const pad = (n) => String(n).padStart(2, '0');
 /** ISO time → the value a <input type="datetime-local"> expects, in local time. */
 export function toLocalInput(iso) {

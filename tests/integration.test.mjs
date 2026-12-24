@@ -25,7 +25,7 @@ before(async () => {
   execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', 'tests/stubs.sql']);
   execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', 'supabase/migrations/0001_schema.sql']);
   for (const m of ['0003_admin_management', '0004_tournament_progress', '0005_strategy_names', '0006_commons', '0007_round_info', '0008_costs', '0009_submit_no_deadlock', '0010_demo_translator', '0011_costs_self_paced', '0012_homework_due_dates', '0013_class_delete_and_grades', '0014_faster_class_play', '0015_security_hardening', '0016_instructor_invites',
-    '0017_assignment_basics', '0018_solo_attempts', '0019_assignment_grades']) {
+    '0017_assignment_basics', '0018_solo_attempts', '0019_assignment_grades', '0020_rivals_reflections']) {
     execFileSync('psql', [...PSQL, '-d', 'econ_it', '-f', `supabase/migrations/${m}.sql`]);
   }
   await sql(`insert into private.app_config(key, value) values ('engine_url', 'local-queue') on conflict (key) do update set value = excluded.value`);

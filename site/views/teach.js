@@ -1,7 +1,8 @@
 import { html, store, setState, setUi, on, toast, rerender, plural, confirmed, fieldFail } from '../lib/dom.js';
 import { rpc } from '../lib/api.js';
-import { GAME_LABELS, GAME_INFO, SETTINGS, defaultsFor, MARKETS, STORIES, COST_STORIES, normalizeConfig } from '../lib/games.js';
-import { benchmarks, costsModel, isSelfPaced, isSolo } from '../lib/engine.js';
+import { GAME_LABELS, GAME_INFO, SETTINGS, SUGGESTED_QUESTIONS, defaultsFor, MARKETS, STORIES, COST_STORIES, normalizeConfig } from '../lib/games.js';
+import { benchmarks, costsModel, isSelfPaced, isSolo, ASSIGNMENT_DEFAULTS, reflectionQuestions } from '../lib/engine.js';
+import { hasRivals, rivalCount } from '../lib/rivals.js';
 import { soloProblem, soloPlan, scenarioSeeds } from '../lib/solo.js';
 import { scene } from './scenes.js';
 import { marginalProduct } from '../lib/engine.js';
@@ -242,12 +243,20 @@ function soloSummary(type, values) {
       : 'Every student gets the same numbers on every attempt, and sees the best answers after the first one.'}
       ${c.scenarios > 1 && !(c.cost_change > 0) ? html`<strong>Costs are the same in every scenario, so students can reuse best answers they have seen.</strong>` : ''}
       For example, with a wage of ${'$'}${p.costs.wage.toFixed(2)}, raw material at ${'$'}${p.costs.material_price.toFixed(2)} and a fixed cost of ${'$'}${p.costs.fixed_cost.toFixed(2)}:
-      ${type === 'monopoly' ? p.rounds.map((r) => `Q = ${r.info.demand_a} − ${r.info.demand_b}P (best: ${r.best.participate ? `${r.best.quantity} at ${'$'}${r.best.price.toFixed(2)}` : 'sit out'})`).join('; ')
+      ${hasRivals(type) ? rivalSummary(type, c, p)
+        : type === 'monopoly' ? p.rounds.map((r) => `Q = ${r.info.demand_a} − ${r.info.demand_b}P (best: ${r.best.participate ? `${r.best.quantity} at ${'$'}${r.best.price.toFixed(2)}` : 'sit out'})`).join('; ')
         : p.rounds.map((r) => `${'$'}${r.info.market_price.toFixed(2)} (best: ${r.best.participate ? `make ${r.best.quantity}` : 'sit out'})`).join('; ')}.
-      Playing it takes about ${5 + 2 * c.rounds} minutes.</div>`;
+      Playing it takes about ${5 + (type === 'monopolistic' ? 3 : 2) * c.rounds} minutes.</div>`;
   }
   soloNote = { key, html: out };
   return out;
+}
+
+function rivalSummary(type, c, p) {
+  const b = benchmarks(type, { ...c, ...p.costs }, rivalCount(type) + 1), d = (v) => `${'$'}${v.toFixed(2)}`;
+  return `${rivalCount(type)} computer rivals, with ${p.rounds.map((r) => r.info.buyers).join(', ')} buyers in the ${c.rounds} rounds. Rivals start around ${d(b.nash_price)}. ${type === 'monopolistic'
+    ? `The plan that scores 100 ${p.reference.spend ? `spends ${d(p.reference.spend)} a round on branding for ${c.rounds - p.reference.stop} rounds` : 'spends nothing on branding'} and earns ${d(p.reference.total)}`
+    : `The best price each round depends on what the rivals do, usually near that; the price that would earn all firms the most is ${d(b.joint_price)}`}`;
 }
 
 function costSummary(type, values) {
@@ -278,7 +287,7 @@ function field(s, v) {
   // The help text describes the field instead of being part of its name.
   const by = s.help ? html`aria-describedby="${id}_help"` : '';
   const help = s.help ? html`<span class="help" id="${id}_help">${s.help}</span>` : '';
-  const wrap = (input) => html`<div class="field" data-key="${id}"><label for="${id}">${s.label}</label>${input}${help}</div>`;
+  const wrap = (input) => html`<div class="field ${s.wide ? 'wide-field' : ''}" data-key="${id}"><label for="${id}">${s.label}</label>${input}${help}</div>`;
   if (s.type === 'bool') return html`<div class="field" data-key="${id}"><label class="switch wide"><input type="checkbox" name="${id}" ${by} ${v ? 'checked' : ''} data-change="ng-field"> <span>${s.label}</span></label>${help}</div>`;
   if (s.type === 'text') return wrap(html`<input id="${id}" type="text" name="${id}" ${by} value="${v ?? ''}" maxlength="${s.maxlength || 40}" data-input="ng-field">`);
   if (s.type === 'select') return wrap(html`<select id="${id}" name="${id}" ${by} data-change="ng-field">${s.options.map(([val, lab]) => html`<option value="${val}" ${String(v) === val ? 'selected' : ''}>${lab}</option>`)}</select>`);
@@ -294,7 +303,7 @@ on('ng-type', (el) => {
 on('ng-back', () => setUi('newGame', () => null));
 on('ng-preset', (el) => {
   const ng = store.ui.newGame;
-  const keep = ['title', 'pace', 'attempts', 'attempts_n', 'practice', 'grade_by', 'has_due', 'due_at', 'team_mode', 'team_size', 'rounds', 'round_seconds'];
+  const keep = ['title', 'pace', 'attempts', 'attempts_n', 'practice', 'grade_by', 'has_due', 'due_at', 'team_mode', 'team_size', 'rounds', 'round_seconds', 'scenarios', 'cost_change', 'reflect', 'reflection_q1', 'reflection_q2', 'reflection_q3', 'reflection_min', ...Object.keys(ASSIGNMENT_DEFAULTS[ng.type] || {})];
   const base = { ...defaultsFor(ng.type), ...Object.fromEntries(keep.filter((k) => k in ng.values).map((k) => [k, ng.values[k]])) };
   setUi('newGame', { preset: el.dataset.preset, values: { ...base, ...PRESETS[el.dataset.preset].patch } });
   for (const i of document.querySelectorAll('.settings input, .settings select')) i.dataset.dirty = '';
@@ -309,8 +318,12 @@ on('ng-field', (el) => {
     const d = defaultsFor(ng.type);
     if (isSolo(ng.type, ng.values)) ng.values.rounds = 8;
     else if (d.rounds) ng.values.rounds = d.rounds;
+    for (const k of Object.keys(ASSIGNMENT_DEFAULTS[ng.type] || {})) ng.values[k] = v === 'self' ? ASSIGNMENT_DEFAULTS[ng.type][k] : d[k];
     if (ng.type === 'pd_tournament') ng.values = { ...ng.values, include_house: v === 'self', grade_by: v === 'self' ? 'completion' : 'points' };
     for (const i of document.querySelectorAll('.settings input, .settings select')) if (i !== el) i.dataset.dirty = '';
+  }
+  if (key === 'reflect' && v && !ng.values.reflection_q1) {
+    (SUGGESTED_QUESTIONS[ng.type] || []).forEach((q, i) => { ng.values[`reflection_q${i + 1}`] = q; }); // a start; every question can be changed
   }
   const stories = ng.type === 'costs' ? COST_STORIES : STORIES;
   if (key === 'story' && stories[v]) {
@@ -331,6 +344,7 @@ on('create-game', async () => {
     if (!iso || new Date(iso).getTime() <= Date.now()) throw fieldFail(input, 'Pick a due date in the future, or turn off the due date.');
     config.due_at = iso;
   }
+  if (selfPaced && config.reflect && !reflectionQuestions(config).length) throw fieldFail(document.querySelector('[name="f_reflection_q1"]'), 'Write at least one question, or turn the questions off.');
   if (isSolo(ng.type, config)) {
     const problem = soloProblem(ng.type, config);
     if (problem) throw new Error(problem);

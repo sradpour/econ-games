@@ -1,6 +1,6 @@
 // Demo page: pick a game and play it alone against simulated players. No sign-in, nothing saved.
 import { html, store, setUi, on, rerender, toast } from '../lib/dom.js';
-import { GAME_LABELS, GAME_INFO, MARKETS, STORIES, COST_STORIES, normalizeConfig } from '../lib/games.js';
+import { GAME_LABELS, GAME_INFO, MARKETS, STORIES, COST_STORIES, SUGGESTED_QUESTIONS, normalizeConfig } from '../lib/games.js';
 import { startDemo, startSoloDemo } from '../lib/demo.js';
 import { SOLO_GAMES } from '../lib/engine.js';
 import { HOUSE, testStrategy, runTournament, computerName } from '../lib/pd.js';
@@ -22,7 +22,8 @@ export function enterDemo(type, assignment = false) {
 }
 function startTrial(type) {
   if (!SOLO_GAMES.includes(type)) { go('#/demo'); return; }
-  startSoloDemo(type, { rounds: 5, attempts: 'set', attempts_n: 2, ...demoOptions(type) });
+  const [reflection_q1, reflection_q2] = SUGGESTED_QUESTIONS[type];
+  startSoloDemo(type, { rounds: 5, attempts: 'set', attempts_n: 2, reflect: true, reflection_q1, reflection_q2, ...demoOptions(type) });
 }
 on('trial-restart', () => {
   const s = store.game.session;

@@ -1,5 +1,6 @@
 // Game catalogue: descriptions, instructor settings and comprehension checks.
-import { DEFAULTS, GAME_LABELS, normalizeConfig, variableCost, marginalCost, marginalProduct, fixedMarketPrice, costsModel } from './engine.js';
+import { DEFAULTS, GAME_LABELS, normalizeConfig, variableCost, marginalCost, marginalProduct, laborHours, fixedMarketPrice, benchmarks, costsModel } from './engine.js';
+import { hasRivals, rivalCount, outlook, roundConfig, brandAfter } from './rivals.js';
 
 export { GAME_LABELS, normalizeConfig };
 export const MARKETS = ['competitive', 'monopolistic', 'oligopoly', 'monopoly'];
@@ -70,9 +71,12 @@ export const rentOf = (c) => c.fixed_cost * (1 - c.avoidable_share);
 export const equipmentOf = (c) => c.fixed_cost * c.avoidable_share;
 /**
  * The table a student decides from in an assignment, so no formula is needed. Monopoly: the highest price that sells each
- * quantity, and what it brings in. Perfect competition: the same at the market price. Costs are left out in hard mode.
+ * quantity, and what it brings in. Perfect competition: the same at the market price. With rivals: how many customers each
+ * price would bring if rivals kept last round's prices. Costs are left out in hard mode.
+ * info = what the student sees this round; spend = this round's branding.
  */
-export function roundTable(gameType, c) {
+export function roundTable(gameType, c, info = {}, spend = 0) {
+  if (hasRivals(gameType)) return priceTable(gameType, c, info, spend);
   const mono = gameType === 'monopoly', hard = c.difficulty === 'hard';
   const top = mono ? c.demand_a : 121;
   const step = [10, 20, 25, 50, 100, 200, 500].find((x) => top / x <= 14) || 1000;
@@ -85,6 +89,40 @@ export function roundTable(gameType, c) {
   }
   return rows;
 }
+
+const myLook = (gameType, c, info, spend) => outlook(gameType, roundConfig(gameType, c, info), info.buyers, info.rivals, gameType === 'monopolistic' ? brandAfter(c, info.my_brand, spend) : 0);
+export const rivalsAverage = (info) => info.rivals.reduce((s, r) => s + r.price, 0) / info.rivals.length;
+/** Customers at one price, if rivals keep last round's prices. */
+export const customersAt = (gameType, c, info, price, spend = 0) => myLook(gameType, c, info, spend).customers(Number(price));
+function priceTable(gameType, c, info, spend) {
+  const look = myLook(gameType, c, info, spend);
+  const avg = rivalsAverage(info);
+  const step = avg >= 8 ? 1 : avg >= 4 ? 0.5 : avg >= 2 ? 0.25 : 0.1;
+  const mid = Math.round(avg / step), rows = [];
+  for (let k = mid - 5; k <= mid + 5; k++) {
+    const price = Math.round(k * step * 100) / 100;
+    if (!(price > 0) || price > c.max_price) continue;
+    const q = look.customers(price);
+    rows.push({ price, q, revenue: q * price, ...(c.difficulty === 'hard' ? { hours: laborHours(q, c) } : { total_cost: c.fixed_cost + variableCost(q, c) + spend }) });
+  }
+  return rows;
+}
+/** What different branding budgets would do at one price: customers this round, and the brand strength they leave. */
+export function brandTable(c, info, price) {
+  return [0, 25, 50, 100, 150, 200, 300, 400].filter((b) => b <= c.max_branding)
+    .map((spend) => ({ spend, q: customersAt('monopolistic', c, info, price, spend), brand: brandAfter(c, info.my_brand, spend) }));
+}
+
+const n2 = (v) => String(Math.round(v * 100) / 100);
+/** The formula behind the table, for a footnote. Nobody needs it to play. */
+export function equationNote(gameType, c, info = {}, spend = 0) {
+  const many = c.product_plural;
+  if (gameType === 'monopoly') return `Q = ${n2(c.demand_a)} − ${n2(c.demand_b)} × P, where P is your price and Q is how many ${many} buyers want.`;
+  if (gameType === 'competitive') return c.difficulty === 'hard' ? '' : `marginal cost = $${c.mc_intercept.toFixed(2)} + $${n3(c.mc_slope)} × Q, where Q is how many ${many} you make.`;
+  const look = myLook(gameType, c, info, spend);
+  return `customers = ${info.buyers} × w ÷ (w + ${n2(look.others)}), where w = e^(${n2(look.appeal)} − ${n3(look.lambda)} × your price). The ${n2(look.others)} stands for your rivals at last round's prices and for buying nothing.`;
+}
+const n3 = (v) => String(Math.round(v * 1000) / 1000);
 
 /** In an assignment whose costs differ by attempt, exact costs exist only once an attempt has started. */
 const costsVary = (c) => c.pace === 'self' && c.cost_change > 0 && c.scenarios > 1 && !c.costs_known;
@@ -111,6 +149,11 @@ const soloTerms = (c) => [
   'Sitting out means closing for the round. You make and sell nothing, and you still pay the rent.',
 ];
 
+const rivalLines = (gameType, c) => [
+  `Your ${rivalCount(gameType)} rivals are computer players, not classmates. They have the same costs as you, and they set their prices at the same time as you.`,
+  `The number of buyers changes every round, and so does how much they care about price. A table shows how many customers each price would bring if your rivals kept last round's prices. They may not.`,
+];
+
 export const GAME_INFO = {
   competitive: {
     short: 'Many firms sell an identical product. Each round you post a price and choose how much to produce.',
@@ -131,21 +174,24 @@ export const GAME_INFO = {
   monopolistic: {
     short: 'Many firms with slightly different products. Set price and quantity, and spend on branding to win loyal customers.',
     rules: (c) => [
-      `You run one of many ${c.business}s in town. Each makes its own slightly different ${c.product}.`,
+      `You run one of many ${c.business === 'bakery' ? 'bakerie' : c.business}s in town. Each makes its own slightly different ${c.product}.`,
+      ...(c.pace === 'self' ? rivalLines('monopolistic', c) : []),
       `Each round choose a price, how many ${c.product_plural} to make, and how much to spend on branding.`,
       'Lower prices attract more customers. Customers who cannot buy from you because you ran out are lost.',
       'Branding costs money now but builds a brand: customers like your product more and care less about price. Brand strength fades by about a third each round unless you keep investing.',
       ...productionLines(c),
+      ...(c.pace === 'self' ? ['Your brand is worth nothing after the last round.', ...soloTerms(c)] : []),
     ],
   },
   oligopoly: {
     short: 'A handful of firms with slightly different products compete on price. You produce exactly what customers buy.',
     rules: (c) => [
       `Your ${c.business} competes with a few rivals selling similar ${c.product_plural}.`,
+      ...(c.pace === 'self' ? rivalLines('oligopoly', c) : []),
       `Each round you choose only a price. You make exactly as many ${c.product_plural} as customers order.`,
-      'If you charge more than your rivals you still sell some, just fewer. Demand also moves a little at random each round.',
+      `If you charge more than your rivals you still sell some, just fewer.${c.pace === 'self' ? '' : ' Demand also moves a little at random each round.'}`,
       ...productionLines(c),
-      'Talking to other teams about prices is not allowed.',
+      ...(c.pace === 'self' ? soloTerms(c) : ['Talking to other teams about prices is not allowed.']),
     ],
   },
   monopoly: {
@@ -273,6 +319,23 @@ const attemptSettings = [
     { options: [['one', 'One'], ['set', 'A set number'], ['unlimited', 'Unlimited']], showIf: self }),
   S('attempts_n', 'How many attempts', 'number', '', { min: 2, max: 50, step: 1, showIf: (c) => self(c) && c.attempts === 'set' }),
 ];
+/** Questions to suggest when an instructor turns reflection on. */
+export const SUGGESTED_QUESTIONS = {
+  monopoly: ['How did you choose your price?', 'Why is the best price not the highest price?'],
+  competitive: ['When did it make sense to produce at a loss?', 'When did it make sense to sit out?'],
+  oligopoly: ["How did your rivals' prices affect the price you chose?", 'What would happen to profits if every firm charged more? Why is that hard to keep up?'],
+  monopolistic: ['How did you decide how much to spend on branding?', 'When does it stop making sense to invest in your brand, and why?'],
+  pd_tournament: ['What did you expect other strategies to do, and how did yours respond?'],
+  costs: ['Which costs did not matter when you decided whether to open, and why?'],
+};
+function reflectionSettings(when) {
+  const on = (c) => when(c) && c.reflect === true;
+  return [
+    S('reflect', 'Ask questions after the game', 'bool', 'One to three short written answers. You read them and give points; they are not graded automatically.', { showIf: when }),
+    ...[1, 2, 3].map((n) => S(`reflection_q${n}`, `Question ${n}${n === 1 ? '' : ' (optional)'}`, 'text', '', { maxlength: 300, wide: true, showIf: on })),
+    S('reflection_min', 'Shortest answer, in words', 'number', '0 = no minimum.', { min: 0, max: 500, step: 1, showIf: on }),
+  ];
+}
 const soloSettings = [
   pace('Assignment: it opens as soon as you create it. Each student plays alone, at their own pace, with no timer.'),
   S('rounds', 'Rounds', 'number', 'Scored rounds, from 3 to 30.', { min: 3, max: 30, step: 1, showIf: self }),
@@ -282,6 +345,7 @@ const soloSettings = [
   S('scenarios', 'Different scenarios', 'number', 'Sets of numbers. Each student gets them in a different order, one per attempt, so classmates rarely have the same one. 1 = everyone gets the same numbers.', { min: 1, max: 50, step: 1, showIf: self }),
   S('cost_change', 'Costs differ between scenarios by up to ±%', 'number', 'Wage, raw material price and fixed cost. This is what makes the best answers different, so keep it above 0.', { min: 0, max: 50, step: 5, showIf: self }),
   S('practice', 'Practice round first (not scored)', 'bool', '', { showIf: self }),
+  ...reflectionSettings(self),
 ];
 const marketTiming = [
   S('rounds', 'Rounds', 'number', '', { min: 1, max: 50, step: 1 }),
@@ -345,7 +409,7 @@ const costSettings = [
 ];
 
 export const SETTINGS = {
-  costs: costSettings,
+  costs: [...costSettings, ...reflectionSettings(self)],
   competitive: [...soloSettings, ...onlyLive([...teamSettings, ...marketTiming]), ...costs,
     S('demand_a', 'Demand intercept (per firm)', 'number', 'Market demand = number of firms × (a − b × P).', { min: 1, step: 5 }),
     S('demand_b', 'Demand slope (per firm)', 'number', '', { min: 0.1, step: 0.5 }),
@@ -358,27 +422,31 @@ export const SETTINGS = {
     S('price_noise', 'Price perception noise', 'number', 'Small random mixing of near-equal prices (0.02 = ±2%).', { min: 0, max: 0.2, step: 0.01, showIf: (c) => live(c) && c.market_rule === 'cheapest' }),
     S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1 }), S('max_quantity', 'Highest allowed quantity', 'number', '', { min: 1 }),
     ...onlyLive(display)],
-  monopolistic: [...teamSettings, ...marketTiming, ...costs,
+  monopolistic: [...soloSettings, ...onlyLive([...teamSettings, ...marketTiming]), ...costs,
     S('buyers_per_firm', 'Buyers per firm', 'number', '', { min: 10, step: 10 }),
+    S('buyers_change', 'Buyers change between rounds by up to ±%', 'number', 'Students see the number of buyers before they choose. 0 = it never changes.', { min: 0, max: 60, step: 5, showIf: self }),
+    S('sensitivity_change', 'Price sensitivity changes between rounds by up to ±%', 'number', 'Moves the best price, so one good price cannot simply be repeated. Students are told, and their table shows it. 0 = it never changes.', { min: 0, max: 40, step: 5, showIf: self }),
     S('appeal', 'Product appeal', 'number', 'Higher = more buyers prefer buying over not buying.', { step: 0.1 }),
     S('price_sensitivity', 'Price sensitivity', 'number', 'Higher = products are closer substitutes.', { min: 0.01, step: 0.05 }),
     S('outside_weight', 'Pull of not buying', 'number', '', { min: 0, step: 0.05 }),
-    S('demand_noise', 'Random demand shocks', 'number', '0.1 ≈ ±10% swings per firm per round.', { min: 0, max: 1, step: 0.05 }),
+    S('demand_noise', 'Random demand shocks', 'number', '0.1 ≈ ±10% swings per firm per round.', { min: 0, max: 1, step: 0.05, showIf: live }),
     S('brand_decay', 'Brand carried to next round', 'number', '0.7 = 70% of brand strength survives each round.', { min: 0, max: 1, step: 0.05 }),
     S('brand_appeal', 'Brand effect on appeal', 'number', '', { min: 0, step: 0.1 }),
     S('brand_loyalty', 'Brand effect on price sensitivity', 'number', 'Maximum cut in price sensitivity (0.5 = halves it).', { min: 0, max: 0.95, step: 0.05 }),
     S('brand_scale', 'Brand scale ($)', 'number', 'Spending around this level gives half the maximum effect.', { min: 1, step: 10 }),
     S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1 }), S('max_quantity', 'Highest allowed quantity', 'number', '', { min: 1 }),
     S('max_branding', 'Highest branding spend per round ($)', 'number', '', { min: 0 }),
-    ...display],
-  oligopoly: [...teamSettings, ...marketTiming, ...costs,
+    ...onlyLive(display)],
+  oligopoly: [...soloSettings, ...onlyLive([...teamSettings, ...marketTiming]), ...costs,
     S('buyers_per_firm', 'Buyers per firm', 'number', '', { min: 10, step: 10 }),
+    S('buyers_change', 'Buyers change between rounds by up to ±%', 'number', 'Students see the number of buyers before they choose. 0 = it never changes.', { min: 0, max: 60, step: 5, showIf: self }),
+    S('sensitivity_change', 'Price sensitivity changes between rounds by up to ±%', 'number', 'Moves the best price, so one good price cannot simply be repeated. Students are told, and their table shows it. 0 = it never changes.', { min: 0, max: 40, step: 5, showIf: self }),
     S('appeal', 'Product appeal', 'number', '', { step: 0.1 }),
     S('price_sensitivity', 'Price sensitivity', 'number', 'Higher = products are closer substitutes, so undercutting pays more.', { min: 0.01, step: 0.05 }),
     S('outside_weight', 'Pull of not buying', 'number', '', { min: 0, step: 0.05 }),
-    S('demand_noise', 'Random demand shocks', 'number', '0.1 ≈ ±10% swings per firm per round.', { min: 0, max: 1, step: 0.05 }),
+    S('demand_noise', 'Random demand shocks', 'number', '0.1 ≈ ±10% swings per firm per round.', { min: 0, max: 1, step: 0.05, showIf: live }),
     S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1 }),
-    ...display],
+    ...onlyLive(display)],
   monopoly: [...soloSettings, ...onlyLive([...teamSettings, ...marketTiming]), ...costs,
     S('demand_a', 'Demand intercept a', 'number', 'Demand: Q = a − b × P (shown to students).', { min: 1, step: 5 }),
     S('demand_b', 'Demand slope b', 'number', '', { min: 0.1, step: 0.5 }),
@@ -405,7 +473,8 @@ export const SETTINGS = {
     S('repeats', 'Times each pair plays', 'number', 'Each repetition uses a new random match length.', { min: 1, max: 10, step: 1 }),
     S('include_house', 'Add 8 computer strategies as extra entrants', 'bool', 'Classic strategies such as Tit for Tat. Students see them only as Computer 1, Computer 2…; you see the real names.'),
     S('payoff_R', 'Both cooperate (each)', 'number', '', { step: 1 }), S('payoff_P', 'Both defect (each)', 'number', '', { step: 1 }),
-    S('payoff_T', 'Defect vs cooperate: defector', 'number', '', { step: 1 }), S('payoff_S', 'Defect vs cooperate: cooperator', 'number', '', { step: 1 })],
+    S('payoff_T', 'Defect vs cooperate: defector', 'number', '', { step: 1 }), S('payoff_S', 'Defect vs cooperate: cooperator', 'number', '', { step: 1 }),
+    ...reflectionSettings(self)],
   public_goods: [
     S('group_size', 'Group size', 'number', 'Leftover students are spread across groups.', { min: 2, max: 10, step: 1 }),
     S('matching', 'Groups', 'select', '', { options: [['partners', 'Partners: same group all game'], ['strangers', 'Strangers: reshuffled every round']] }),
@@ -461,6 +530,7 @@ function shuffle(a) { const b = a.slice(); for (let i = b.length - 1; i > 0; i--
 const m = (v) => money2(Math.round(v * 100) / 100);
 const uniq = (answer, list) => [...new Set(list.map(String))].filter((x) => x !== String(answer)).slice(0, 3);
 
+const whole = (v) => `$${Math.round(v).toLocaleString('en-US')}`;
 const cents = (v) => `${v < 0 ? '−' : ''}$${Math.abs(v).toFixed(2)}`;
 /**
  * The small table the quick check asks about, so students read their answers instead of calculating them.
@@ -469,12 +539,19 @@ const cents = (v) => `${v < 0 ? '−' : ''}$${Math.abs(v).toFixed(2)}`;
 export function quizTable(gameType, cfg) {
   if (!MARKETS.includes(gameType)) return null;
   const c = normalizeConfig(gameType, cfg), hard = c.difficulty === 'hard', mono = gameType === 'monopoly';
+  const Units = c.product_plural.charAt(0).toUpperCase() + c.product_plural.slice(1);
+  if (c.pace === 'self' && hasRivals(gameType)) {
+    // The table students decide from, for a made-up round
+    const n = rivalCount(gameType), info = { buyers: Math.round(c.buyers_per_firm * (n + 1)), my_brand: 0, rivals: Array.from({ length: n }, () => ({ price: Math.round(benchmarks(gameType, c, n + 1).nash_price), brand: 0 })) };
+    const rows = priceTable(gameType, c, info, 0).slice(3, 8).map((r) => ({ price: cents(r.price), q: r.q, revenue: whole(r.revenue), total: hard ? null : whole(r.total_cost) }));
+    return rows.length < 4 ? null : { data: rows, rivals: true, note: "An example, if your rivals charge the same as last round. Your numbers in the game will be different.",
+      head: ['Your price', 'Customers', 'Revenue', ...(hard ? [] : ['Total cost'])], rows: rows.map((r) => [r.price, r.q, r.revenue, ...(hard ? [] : [r.total])]) };
+  }
   if (hard && !mono) return null;
   const all = roundTable(mono ? 'monopoly' : 'competitive', { ...c, market_price: 0 }).filter((r) => r.q > 0 && (!mono || r.price > 0));
   if (all.length < 4) return null;
   const from = Math.max(0, Math.min(all.length - 5, Math.floor(all.length / 2) - 2));
   const rows = all.slice(from, from + 5).map((r) => ({ q: r.q, price: cents(r.price), total: hard ? null : cents(r.total_cost), mc: hard ? null : cents(r.marginal_cost) }));
-  const Units = c.product_plural.charAt(0).toUpperCase() + c.product_plural.slice(1);
   return {
     data: rows, note: costsVary(c) || c.pace === 'self' ? 'An example. Your numbers in the game will be different.' : 'You can see your full cost table during the game.',
     head: [Units, ...(mono ? ['Highest price that sells them'] : []), ...(hard ? [] : ['Total cost', `Marginal cost (one more ${c.product})`])],
@@ -484,7 +561,7 @@ export function quizTable(gameType, cfg) {
 
 export function quizFor(gameType, cfg) {
   const c = normalizeConfig(gameType, cfg);
-  const table = quizTable(gameType, cfg)?.data;
+  const shown = quizTable(gameType, cfg), table = shown?.data;
   const sitOut = c.fixed_cost * (1 - c.avoidable_share);
   const others = (key, i) => uniq(table[i][key], table.map((r) => r[key]));
   const mcQ = () => {
@@ -507,6 +584,11 @@ export function quizFor(gameType, cfg) {
     uniq(m(sitOut), [m(0), m(c.fixed_cost), m(c.fixed_cost * 2)]));
   const mpQ = () => Q(`Why does each extra ${c.product} cost more to make than the last?`, 'Each extra hour of labor adds fewer units than the one before',
     ['The wage goes up every hour', `The price of ${c.material_name} rises as you buy more`, 'Rent goes up when you produce more']);
+  const rivalQs = () => (shown?.rivals ? [
+    Q(`Look at the table. If your rivals charge the same as last round, how many customers would you get at ${table[1].price}?`, table[1].q, uniq(table[1].q, table.map((r) => r.q))),
+    Q('The table assumes your rivals charge the same as last round. What happens if they charge less?', 'You get fewer customers than the table shows',
+      ['You get more customers than the table shows', 'Nothing changes', 'Your price drops automatically']),
+  ] : []);
   switch (gameType) {
     case 'competitive':
       return [mcQ(),
@@ -519,7 +601,7 @@ export function quizFor(gameType, cfg) {
           ['You are paid the market price instead', 'You sell nothing', 'You sell more than you made'])]),
         sitQ(), mpQ()];
     case 'monopolistic':
-      return [mcQ(),
+      return [...(shown?.rivals ? rivalQs() : [mcQ()]),
         Q('What does spending on branding do?', 'Costs money now; builds a brand that makes customers like you more and care less about price, fading over time',
           ['Lowers your marginal cost', 'Guarantees you sell everything you produce', 'Has an effect only in the round you spend it']),
         Q('You produce 50 units but 70 customers want your product. How many do you sell?', '50', ['70', '60', '0'])];
@@ -529,7 +611,7 @@ export function quizFor(gameType, cfg) {
           ['A quantity you choose', 'The same as every other firm', 'As many as you can afford']),
         Q('Your price is a bit higher than your rivals\'. What happens?', 'You still sell some, but fewer than they do',
           ['You sell nothing', 'You sell more because you look premium', 'Your price is lowered automatically']),
-        mcQ()];
+        ...(shown?.rivals ? rivalQs() : [mcQ()])];
     case 'monopoly': {
       const p = Math.round(c.demand_a / c.demand_b / 2);
       const q = Math.max(0, c.demand_a - c.demand_b * p);

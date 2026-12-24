@@ -895,6 +895,10 @@ dialog.confirm .row { justify-content: flex-end; }
 progress.rounds { display: block; width: min(100%, 420px); height: 14px; margin: 0 0 18px; accent-color: var(--pink-text); }
 .decide-table th, .decide-table td { padding: 3px 5px; }
 .decide-table thead th { vertical-align: bottom; }
+.mini.tight th, .mini.tight td { padding-inline: 4px; }
+.footnote { font-size: .8rem; color: var(--muted); margin: 0 0 14px; }
+details.rivals { margin: 0 0 12px; } details.rivals > summary { cursor: pointer; color: var(--link); font-weight: 700; font-size: .92rem; }
+.reflection textarea { width: 100%; } .reflection .answer { white-space: pre-wrap; background: rgba(40, 20, 80, .05); padding: 10px 12px; border-radius: 10px; }
 .why { padding-left: 1.2em; display: grid; gap: 8px; } .why li { max-width: 68ch; }
 .review td, .review th { white-space: nowrap; }
 .g-ready { color: var(--neg); } .g-mine { color: var(--ink); }
@@ -961,3 +965,6 @@ input, select, textarea { min-width: 0; max-width: 100%; }
 .scroll, .strip { position: relative; }
 .matches > li, .matches p { min-width: 0; overflow-wrap: anywhere; }
 .matches { grid-template-columns: minmax(0, 1fr); }
+.settings-grid .wide-field { grid-column: 1 / -1; }
+.answer-row { border-top: 1.5px dashed var(--line); padding: 10px 0; } .answer-row h3 { margin: 0 0 6px; font-size: 1.02rem; }
+.answer-row .answer { white-space: pre-wrap; margin: 4px 0; } .inline-field { display: flex; align-items: center; gap: 10px; } .inline-field input { width: 7em; }
