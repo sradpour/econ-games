@@ -473,3 +473,18 @@ test('every table has its equation as a footnote, and the monopoly one is right'
   const w = Math.exp(a - l * 11);
   assert.ok(Math.abs((buyers * w) / (w + others) - customersAt('oligopoly', co, info, 11)) < 2, text);
 });
+
+test('classroom monopoly: every row of the table is what the live game really pays, also with a price cap', () => {
+  for (const cfg of [{}, { demand_a: 140, demand_b: 7, wage: 22 }, { max_price: 12 }, { demand_a: 60, demand_b: 4, fixed_cost: 40 }]) {
+    const c = normalizeConfig('monopoly', cfg), rows = roundTable('monopoly', c);
+    for (const r of rows.slice(1).filter((x) => x.price > 0)) {
+      const g = startGame('monopoly', c, [{ id: 'a', name: 'A' }], makeRng(1));
+      const p = resolveStage({ gameType: 'monopoly', config: g.config, state: g.state, round_no: 1, stage: 'decide', teams: [{ id: 'a', name: 'A' }], decisions: { a: { price: r.price, quantity: r.q } } }, makeRng(1)).results[0].payload;
+      assert.equal(p.sold, r.q); assert.ok(Math.abs(p.revenue - r.revenue) < 0.01); assert.ok(Math.abs(p.total_cost - r.total_cost) < 0.01);
+    }
+    for (const r of rows) if (r.price === c.max_price && c.max_price * c.demand_b < c.demand_a - r.q) assert.equal(r.marginal_revenue, c.max_price, 'with the price at its cap, one more unit sells at that price');
+    // Picking the best row gets close to the best possible profit
+    const best = Math.max(...rows.map((r) => r.revenue - r.total_cost)), b = benchmarks('monopoly', c, 1);
+    if (!cfg.max_price) assert.ok(best >= 0.9 * b.profit - 1, `${best} ${b.profit}`);
+  }
+});

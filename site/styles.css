@@ -983,3 +983,8 @@ input, select, textarea { min-width: 0; max-width: 100%; }
 .partner-review .chart { max-width: 640px; }
 /* The narrowest phones: one button per line, so no word breaks */
 @media (max-width: 380px) { .partner-round .pd-buttons { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
+
+/* The decision table on a phone: numbers stay on one line, and a note says that there is more to the side */
+.decide-table td { white-space: nowrap; }
+.swipe-note { display: none; font-weight: 700; margin: 4px 0; }
+@media (max-width: 455px) { .swipe-note { display: block; } }

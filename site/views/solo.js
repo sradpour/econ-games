@@ -2,7 +2,7 @@
 // The server plays the rounds; this file only shows what it sends back.
 import { html, store, setState, on, announce, money, num } from '../lib/dom.js';
 import { playAssignment } from '../lib/api.js';
-import { gameLabel, GAME_INFO, roundTable, brandTable, equationNote, customersAt, rivalsAverage } from '../lib/games.js';
+import { gameLabel, GAME_INFO, roundTable, brandTable, customersAt, rivalsAverage } from '../lib/games.js';
 import { attemptLimit, reflectionQuestions, isOffer } from '../lib/engine.js';
 import { hasPartners } from '../lib/partners.js';
 import { hasRivals, rivalCount, roundConfig } from '../lib/rivals.js';
@@ -10,7 +10,7 @@ import { reflectionReminder, classAverageLine, questionsLeft } from './reflectio
 import { explainBest, soloConfig, withCosts } from '../lib/solo.js';
 import { fmtDue } from '../lib/due.js';
 import { soloDemoAct } from '../lib/demo.js';
-import { decisionPanel, lastResult, spokenResult } from './panels.js';
+import { decisionPanel, decisionTable, footnote, lastResult, spokenResult } from './panels.js';
 import { copyButton } from '../lib/tables.js';
 import { scene } from './scenes.js';
 import { PARTNER_FACTS, partnerMinutes, partnerWhere, partnerRound, partnerSpoken, partnerReview, partnerRounds, earned } from './partners.js';
@@ -170,21 +170,6 @@ function partnerTotals(g, a) {
   const t = g.session.game_type, unit = { pd_live: 'round', public_goods: 'round', commons: g.session.config.variant === 'simple' ? 'round' : 'season' }[t];
   return html`<p class="small">You earned <strong>${earned(t, a.profit)}</strong> over ${a.played} ${a.played === 1 ? unit : `${unit}s`}${a.played ? `, or ${earned(t, Math.round((100 * a.profit) / a.played) / 100)} a ${unit}` : ''}. What you earn does not change your grade.${a.status === 'incomplete' ? html` <strong>Incomplete</strong>: the due date came before the end of the game.` : ''}</p>`;
 }
-
-// This round as a table: what each number of units would bring in and cost.
-function decisionTable(t, c) {
-  const rows = roundTable(t, c), mono = t === 'monopoly', costs = rows[0].total_cost !== undefined;
-  const units = cap(c.product_plural), one = c.product;
-  return html`<h3 class="h4">This round</h3>
-    <p class="small">${mono ? `To sell more ${c.product_plural}, you have to charge less.` : `You can sell any number of ${c.product_plural} at the market price of ${money(c.market_price, 2)}.`}
-      ${costs ? `The last ${mono ? 'two columns compare what' : 'column shows what'} one more ${one} ${mono ? 'adds to your revenue and' : ''} ${mono ? 'to your costs' : 'would cost you'}.` : 'Work out your costs with the worksheet below.'} You can choose numbers between the rows.</p>
-    <div class="scroll"><table class="mini decide-table"><caption class="sr">This round: what each number of ${c.product_plural} would bring in${costs ? ' and cost' : ''}</caption>
-      <thead><tr><th scope="col">${units}</th>${mono ? html`<th scope="col">Highest price that sells them</th>` : ''}<th scope="col">Revenue</th>${costs ? html`<th scope="col">Total cost</th>${mono ? html`<th scope="col">Marginal revenue</th>` : ''}<th scope="col">Marginal cost</th>` : ''}</tr></thead>
-      <tbody>${rows.map((r) => html`<tr><th scope="row">${r.q}</th>${mono ? html`<td>${money(r.price, 2)}</td>` : ''}<td>${money(r.revenue, 0)}</td>${costs ? html`<td>${money(r.total_cost, 0)}</td>${mono ? html`<td>${money(r.marginal_revenue, 2)}</td>` : ''}<td>${money(r.marginal_cost, 2)}</td>` : ''}</tr>`)}</tbody></table></div>
-    ${footnote(t, c)}`;
-}
-// The formula behind the table, for those who want it. Nobody needs it to play.
-const footnote = (t, c, info, spend) => { const text = equationNote(t, c, info, spend); return text ? html`<p class="footnote">As an equation: ${text}</p>` : ''; };
 
 // Computer rivals: what they charged last round, and how many customers each price would bring if they did it again.
 function rivalTables(t, c, info, spend) {
