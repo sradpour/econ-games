@@ -85,9 +85,9 @@ export function roundTable(gameType, c, info = {}, spend = 0) {
   const rows = [];
   for (let q = 0; q < top; q += step) {
     // Rounded down to the cent, so the price shown really does sell that many
-    const price = mono ? Math.min(c.max_price, Math.floor(((c.demand_a - q) / c.demand_b) * 100 + 1e-6) / 100) : c.market_price;
+    const most = (c.demand_a - q) / c.demand_b, price = mono ? Math.min(c.max_price, Math.floor(most * 100 + 1e-6) / 100) : c.market_price;
     rows.push({ q, price, revenue: q * price,
-      ...(hard ? {} : { ...(mono ? { marginal_revenue: (c.demand_a - 2 * q) / c.demand_b } : {}), total_cost: c.fixed_cost + variableCost(q, c), marginal_cost: marginalCost(q, c) }) });
+      ...(hard ? {} : { ...(mono ? { marginal_revenue: most > c.max_price ? c.max_price : (c.demand_a - 2 * q) / c.demand_b } : {}), total_cost: c.fixed_cost + variableCost(q, c), marginal_cost: marginalCost(q, c) }) });
   }
   return rows;
 }
@@ -243,7 +243,7 @@ export const GAME_INFO = {
       `You run the only ${c.business} in town, so the whole demand curve is yours.`,
       ...(c.pace === 'self' ? [
         `What buyers want changes every round. A table shows the highest price at which you can sell each number of ${c.product_plural}. To sell more, you have to charge less.`,
-      ] : [`Buyers want fewer ${c.product_plural} when you charge more. (As an equation: Q = ${c.demand_a} − ${c.demand_b} × P.)`]),
+      ] : [`Buyers want fewer ${c.product_plural} when you charge more. (As an equation: Q = ${c.demand_a} − ${c.demand_b} × P.) During the game, a table shows the highest price at which you can sell each number of ${c.product_plural}.`]),
       `Each round choose a price and how many ${c.product_plural} to make. You sell the smaller of what you make and what buyers want at your price.`,
       ...productionLines(c),
       ...(c.pace === 'self' ? soloTerms(c) : []),

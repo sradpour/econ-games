@@ -1,6 +1,7 @@
 // Per-game decision forms, results and charts for the student screen.
 import { html, raw, store, setUi, on, money, num, pct, rerender } from '../lib/dom.js';
 import { variableCost, marginalCost, laborHours, marginalProduct, normalizeConfig, benchmarks } from '../lib/engine.js';
+import { roundTable, equationNote } from '../lib/games.js';
 import { lineChart } from '../lib/chart.js';
 import { serverNow } from '../app.js';
 import { submit } from './play.js';
@@ -129,6 +130,42 @@ function typicalPriceBox(g, c) {
 }
 const a_an = (w) => (/^[aeiou]/i.test(String(w)) ? 'an' : 'a');
 
+// ---------------------------------------------------------------------------
+// The table a student decides from: what each number of units would bring in and cost. Assignments show it for one round;
+// the classroom monopoly shows the same one all game, because demand does not change there.
+
+export function decisionTable(t, c) {
+  const { costs } = tableShape(t, c), mono = t === 'monopoly', one = c.product;
+  return html`<h3 class="h4">This round</h3>
+    <p class="small">${mono ? `To sell more ${c.product_plural}, you have to charge less.` : `You can sell any number of ${c.product_plural} at the market price of ${money(c.market_price, 2)}.`}
+      ${costs ? `The last ${mono ? 'two columns compare what' : 'column shows what'} one more ${one} ${mono ? 'adds to your revenue and' : ''} ${mono ? 'to your costs' : 'would cost you'}.` : 'Work out your costs with the worksheet below.'} You can choose numbers between the rows.</p>
+    ${costs && mono ? SWIPE : ''}<div class="scroll">${quantityTable(t, c, 'This round')}</div>
+    ${footnote(t, c)}`;
+}
+function tableShape(t, c) {
+  const rows = roundTable(t, c).filter((r) => r.q <= c.max_quantity || t !== 'monopoly');
+  return { rows, costs: rows[0].total_cost !== undefined };
+}
+// With all six columns the table is wider than a phone. CSS shows this line only there.
+const SWIPE = html`<p class="small swipe-note">Swipe the table sideways to see every column.</p>`;
+function quantityTable(t, c, name) {
+  const { rows, costs } = tableShape(t, c), mono = t === 'monopoly';
+  return html`<table class="mini decide-table"><caption class="sr">${name}: what each number of ${c.product_plural || 'units'} would bring in${costs ? ' and cost' : ''}</caption>
+      <thead><tr><th scope="col">${cap(c.product_plural || 'units')}</th>${mono ? html`<th scope="col">Highest price that sells them</th>` : ''}<th scope="col">Revenue</th>${costs ? html`<th scope="col">Total cost</th>${mono ? html`<th scope="col">Marginal revenue</th>` : ''}<th scope="col">Marginal cost</th>` : ''}</tr></thead>
+      <tbody>${rows.map((r) => html`<tr><th scope="row">${r.q}</th>${mono ? html`<td>${money(r.price, 2)}</td>` : ''}<td>${money(r.revenue, 0)}</td>${costs ? html`<td>${money(r.total_cost, 0)}</td>${mono ? html`<td>${money(r.marginal_revenue, 2)}</td>` : ''}<td>${money(r.marginal_cost, 2)}</td>` : ''}</tr>`)}</tbody></table>`;
+}
+// The formula behind the table, for those who want it. Nobody needs it to play.
+export const footnote = (t, c, info, spend) => { const text = equationNote(t, c, info, spend); return text ? html`<p class="footnote">As an equation: ${text}</p>` : ''; };
+
+/** Classroom monopoly. It stays the same every round, so a student can fold it away. */
+function classroomTable(c) {
+  const { costs } = tableShape('monopoly', c), many = c.product_plural || 'units', one = c.product || 'unit';
+  return html`<details class="rivals class-table" open><summary>What you can sell, and at what price</summary>
+    <p class="small">To sell more ${many}, you have to charge less. ${costs ? `The last two columns compare what one more ${one} adds to your revenue and to your costs.` : 'Work out your costs with the worksheet below.'} You can choose numbers between the rows.${c.demand_noise > 0 ? ' Buyers also want a little more or less each round, at random, so the prices are averages.' : ''}</p>
+    ${costs ? SWIPE : ''}${copyable(quantityTable('monopoly', c, 'All game'))}
+    ${footnote('monopoly', c)}</details>`;
+}
+
 function marketForm(g, c) {
   const t = g.session.game_type;
   const v = startValues(g, c);
@@ -139,6 +176,7 @@ function marketForm(g, c) {
   return html`
     ${captainNote(g)}
     ${typicalPriceBox(g, c)}
+    ${t === 'monopoly' && g.soloRound === undefined ? classroomTable(c) : ''}
     <form class="market-form" data-action="submit-market" data-key="market-${g.soloRound ?? 'live'}">
       <fieldset ${enabled ? '' : 'disabled'}>
         <label class="switch"><input type="checkbox" name="participate" ${v.participate ? 'checked' : ''} data-input="preview"> <span>Open for business this round</span></label>
