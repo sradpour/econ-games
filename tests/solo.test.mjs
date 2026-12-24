@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeRng, DEFAULTS, normalizeConfig, startGame, resolveStage, benchmarks, isSelfPaced, isSolo, attemptLimit, SELF_PACED_GAMES, SOLO_GAMES } from '../site/lib/engine.js';
-import { roundTable, GAME_INFO, quizFor } from '../site/lib/games.js';
+import { roundTable, GAME_INFO, quizFor, quizTable, STORIES } from '../site/lib/games.js';
 import { attemptSeed, soloConfig, soloPlan, soloProblem, startSolo, playSolo, soloScore, decisionProblem, bestMonopoly, sitOutProfit, explainBest, scenarioSeeds, withCosts } from '../site/lib/solo.js';
 import { BOT_COUNT, botProfile, botDecide } from '../site/lib/bots.js';
 
@@ -218,6 +218,28 @@ test('no assignment screen text uses a formula', () => {
   const c = soloConfig('monopoly', {});
   assert.ok(!/Q =|× P/.test(GAME_INFO.monopoly.rules(c).join(' ') + quizFor('monopoly', { pace: 'self' }).map((x) => x.q).join(' ')));
   assert.match(GAME_INFO.monopoly.rules({ ...c, pace: 'live' }).join(' '), /Q = 100 − 5 × P/, 'live games keep their rules text');
+});
+
+test('quick checks: answers are read from a table; only hard mode asks for a calculation', () => {
+  for (const type of ['monopoly', 'competitive', 'oligopoly', 'monopolistic']) for (const story of Object.values(STORIES)) for (const extra of [{}, { pace: 'self' }, { wage: 22, fixed_cost: 180, demand_a: 140, demand_b: 7 }]) {
+    const cfg = { ...story, ...extra }, t = quizTable(type, cfg), items = quizFor(type, cfg);
+    assert.equal(t.rows.length, 5);
+    for (const q of items) {
+      assert.ok(!/ × | = |hour of labor would add/.test(q.q), q.q);
+      assert.equal(new Set(q.options).size, 4, `${q.q} ${q.options}`);
+      assert.ok(q.options.includes(q.answer));
+    }
+    const read = items.find((q) => /What does one more/.test(q.q)), units = Number(/making (\d+)/.exec(read.q)[1]);
+    assert.equal(read.answer, t.rows.find((r) => r[0] === units).at(-1), 'the answer is in the table');
+    if (type !== 'monopoly') continue;
+    const top = items[0], n = Number(/sell (\d+)/.exec(top.q)[1]);
+    assert.equal(top.answer, t.rows.find((r) => r[0] === n)[1]);
+    const [, price, made] = /charge (\$[\d.]+) and make (\d+)/.exec(items[1].q), row = t.rows.find((r) => r[1] === price);
+    assert.equal(items[1].answer, String(row[0])); assert.ok(Number(made) > row[0]);
+  }
+  assert.equal(quizTable('competitive', { difficulty: 'hard' }), null);
+  assert.equal(quizTable('monopoly', { difficulty: 'hard' }).head.length, 2, 'demand only: costs are the student’s work');
+  assert.equal(quizTable('pd_live', {}), null);
 });
 
 test('an unfinished attempt: rounds not played earn 0; completion grading counts rounds', () => {
