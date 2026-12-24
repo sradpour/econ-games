@@ -2,6 +2,7 @@
 // Called from the browser by a signed-in user: POST { session_id | demo: true, description, previous_code?, feedback? }
 // Deploy with JWT verification ON.
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { readTranslation } from './translation.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -37,7 +38,7 @@ Write exactly one function with this signature:
 - If the description is not a strategy for this game, return code that always cooperates and explain the problem in "assumptions".
 
 Respond with JSON only: {"code": "...", "explanation": "...", "assumptions": ["..."]}
-"explanation" is a short numbered list in plain English (no code words) describing exactly what the function does, so the student can check it matches what they meant.`;
+"explanation" is one string: a short numbered list in plain English (no code words), one item per line, describing exactly what the function does, so the student can check it matches what they meant.`;
 
 const PER_MODEL_TIMEOUT_MS = 22000;
 const TOTAL_BUDGET_MS = 75000;
@@ -164,14 +165,9 @@ Deno.serve(async (req) => {
       continue;
     }
     try {
-      const parsed = JSON.parse(r.out.replace(/^```(json)?/i, '').replace(/```$/, '').trim());
-      if (typeof parsed.code !== 'string' || !parsed.code.includes('function strategy')) throw new Error('no function');
-      return json({
-        code: parsed.code,
-        explanation: typeof parsed.explanation === 'string' ? parsed.explanation : '',
-        assumptions: Array.isArray(parsed.assumptions) ? parsed.assumptions.map(String) : [],
-        model,
-      });
+      const answer = readTranslation(r.out);
+      if (!answer.explanation) console.log('gemini', model, 'gave no explanation');
+      return json({ ...answer, model });
     } catch {
       errors.push(`${model}: answer was not a usable strategy`);
     }
