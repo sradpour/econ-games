@@ -7,7 +7,7 @@ import { readdirSync } from 'node:fs';
 process.env.DEVDB = 'econ_it_assign';
 const { sql, rpc, engineTick, solo } = await import('../tools/devserver.mjs');
 const { soloPlan } = await import('../site/lib/solo.js');
-const { SELF_PACED_GAMES, SOLO_GAMES, normalizeConfig } = await import('../site/lib/engine.js');
+const { SELF_PACED_GAMES, SOLO_GAMES, PARTNER_GAMES, normalizeConfig } = await import('../site/lib/engine.js');
 const { classGradebook, courseSiteRows } = await import('../site/lib/grades.js');
 
 const PSQL = ['-h', '/var/tmp', '-p', '5433', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q'];
@@ -78,6 +78,7 @@ const out = () => ({ participate: false });
 test('the database and the website agree on which games can be assignments', async () => {
   assert.deepEqual(JSON.parse(await sql('select to_json(private.self_paced_games())')).sort(), [...SELF_PACED_GAMES].sort());
   assert.deepEqual(JSON.parse(await sql('select to_json(private.solo_games())')).sort(), [...SOLO_GAMES].sort());
+  assert.deepEqual(JSON.parse(await sql('select to_json(private.partner_games())')), PARTNER_GAMES);
 });
 
 test('monopoly assignment: opens by itself; two students on different rounds; practice first; best play scores 100', async () => {
@@ -547,4 +548,134 @@ test('class average: only after the due date, only once this student is done, an
   assert.equal(await seen(S[4]), null, 'an extension is still running for this student');
   await T('instructor_control', { p_session: id, p_action: 'finish_all' }); await drain();
   assert.deepEqual(await seen(S[4]), { score: 60, students: 5 });
+});
+
+// ---------------------------------------------------------------------------
+// Strategy games
+
+/** Plays the open attempt to the end (or for n steps) with choose(info). */
+async function playOn(e, id, choose, n = 200) {
+  let sl = (await as(e)('get_state', { p_session: id })).solo;
+  for (let k = 0; k < n && act(sl); k++) { const a = act(sl); const r = await decide(e, id, a, choose(a.info)); assert.equal(r.played, true); sl = r.solo; }
+  return sl;
+}
+const HIDDEN = /"(cast|lengths|plan|kind|seed|engine|review|strat)"|tft|grim|pavlov|free_rider|enforcer|greedy|steady/;
+
+test('prisoner\'s dilemma assignment: computer partners on the server, nothing hidden is sent, finishing earns 100', async () => {
+  const id = await create('pd_live', { matches: 2, min_rounds: 2, max_rounds: 3, reflect: false });
+  const [a, b] = S;
+  await open(a, id); await open(b, id);
+  let sl = await start(a, id);
+  assert.equal(act(sl).round_no, 0, 'practice first'); assert.equal(act(sl).info.practice, true);
+  assert.equal(act(await start(b, id)).round_no, 0);
+  sl = (await decide(a, id, act(sl), { move: 'C' })).solo;
+  const g = await as(a)('get_state', { p_session: id });
+  assert.ok(!HIDDEN.test(JSON.stringify(g)), 'no partner program, length or seed'); assert.equal(act(g.solo).score, null);
+  assert.equal((await row(a, id)).round, 1); assert.equal((await row(b, id)).round, 0);
+  // A double-click, and a round sent again later, play once
+  const at = act(sl), two = await Promise.all([decide(a, id, at, { move: 'C' }), decide(a, id, at, { move: 'D' })]);
+  assert.equal(two.filter((r) => r.played).length, 1); assert.equal((await decide(a, id, at, { move: 'D' })).played, false);
+  await fails(decide(a, id, act((await as(a)('get_state', { p_session: id })).solo), { move: 'B' }), /Cooperate or Defect/);
+  sl = await playOn(a, id, () => ({ move: 'C' }));
+  const done = sl.attempts[0];
+  assert.equal(done.status, 'submitted'); assert.equal(done.score, 100);
+  assert.ok(done.rounds.filter((r) => r.round_no > 0).every((r) => r.review.cast && r.review.plans), 'the partners\' programs show afterwards');
+  const r = await row(a, id); assert.equal(r.score, 100); assert.equal(Number(r.raw), Number(done.profit)); assert.equal(r.played, done.rounds.length - 1);
+  // A new attempt has new partners, and hides them again
+  const next = await start(a, id); assert.equal(act(next).round_no, 1, 'practice only before the first attempt'); assert.ok(!HIDDEN.test(JSON.stringify(act(next))));
+  // Another student sees none of it
+  assert.ok(!JSON.stringify(await as(b)('get_state', { p_session: id })).includes(done.id)); await fails(as(b)('instructor_attempts', { p_session: id }), /not your|instructor|access/i);
+  await fails(asApi(b, 'select * from public.solo_attempts'), /permission denied/);
+});
+
+test('public goods assignment: a round with deductions takes two decisions; the instructor sees the round, not the step', async () => {
+  const id = await create('public_goods', { rounds_no_punish: 1, rounds_punish: 2, practice: false });
+  const e = S[0]; await open(e, id);
+  let sl = await start(e, id); assert.equal(act(sl).info.stage, 'contribute');
+  sl = (await decide(e, id, act(sl), { contribution: 0 })).solo; sl = (await decide(e, id, act(sl), { contribution: 0 })).solo;
+  const p = act(sl); assert.equal(p.info.stage, 'punish'); assert.equal(p.round_no, 3); assert.equal(p.info.round_no, 2); assert.equal((await row(e, id)).round, 2);
+  await fails(decide(e, id, p, { contribution: 5 }), /deduction points/); await fails(decide(e, id, p, { points: { A: 99 } }), /at most 10/);
+  sl = await playOn(e, id, (i) => (i.stage === 'punish' ? { points: {} } : { contribution: 0 }));
+  assert.equal(sl.attempts[0].score, 100); assert.equal(sl.attempts[0].played, 3);
+  const full = sl.attempts[0].rounds.filter((r) => r.result.earnings !== undefined).map((r) => r.result);
+  assert.ok(full.slice(1).some((r) => r.points_received > 0), 'computer players take tokens from someone who gives nothing');
+  assert.ok(Math.abs(full.reduce((s, r) => s + r.earnings, 0) - Number(sl.attempts[0].profit)) < 0.01);
+});
+
+test('commons assignment: no chat, unfinished work earns its share, the class average is per season', async () => {
+  const id = await create('commons', { matches: 1, min_seasons: 4, max_seasons: 4, chat: 'on', practice: false });
+  assert.equal((await config(id)).chat, 'off');
+  for (const e of S.slice(0, 5)) { await open(e, id); await start(e, id); await playOn(e, id, () => ({ catch: 10 })); }
+  const z = S[5]; await open(z, id); await start(z, id); await playOn(z, id, () => ({ catch: 10 }), 1);
+  await fails(as(z)('send_message', { p_session: id, p_body: 'hello' }), /chat|closed/i);
+  assert.equal((await as(S[0])('get_state', { p_session: id })).class_average, null, 'not while it is open');
+  await sql(`update public.sessions set closes_at = now() - interval '1 minute' where id = '${id}'`); await drain();
+  const r = await row(z, id); assert.equal(r.status, 'incomplete'); assert.equal(Number(r.score), 25);
+  const g = await as(z)('get_state', { p_session: id }); assert.equal(g.session.status, 'finished'); assert.equal(g.class_average.students, 5); assert.ok(g.class_average.per_round > 5); assert.equal(g.class_average.score, undefined);
+  await fails(decide(z, id, { id: g.solo.attempts[0].id, round_no: 2 }, { catch: 1 }), /due date/);
+  const ex = await T('export_class', { p_class: classId }); assert.equal(Number(ex.assignments[id].scores[uid[z]].score), 25); assert.equal(Number(ex.assignments[id].scores[uid[S[0]]].score), 100);
+});
+
+const offerOf = async (e, id) => (await as(e)('get_state', { p_session: id })).offer;
+const send = (e, id, offer, min = null) => as(e)('save_offer', { p_session: id, p_offer: offer, p_min: min });
+
+test('ultimatum assignment: one offer each, no computer players, matched once when it closes, names stay hidden', async () => {
+  const id = await create('ultimatum', { reflect: true, reflection_q1: 'Why?', due_at: days(2) });
+  const [a, b, c, d, e, z] = S;
+  assert.equal((await as(a)('get_state', { p_session: id })).session.status, 'running');
+  await fails(send(a, id, 4, 3), /Join the game first/); await as(a)('join_session', { p_session: id }); await fails(send(a, id, 4, 3), /quick check/); await as(a)('pass_check', { p_session: id });
+  for (const [o, m] of [[11, 3], [-1, 3], [4, null], [4, 11], [null, 3]]) await fails(send(a, id, o, m), /whole number from 0 to 10/);
+  await fails(as(a)('submit_decision', { p_session: id, p_payload: { offer: 5 } }), /nothing to decide|closed/); await fails(solo(uid[a], { action: 'start', session_id: id }), /not an assignment/);
+  await fails(as(a)('save_reflection', { p_session: id, p_answers: { q1: 'x' }, p_submit: true }), /Finish the game first/);
+  assert.equal((await row(a, id)).score, null, 'blank until something is submitted');
+  await send(a, id, 4, 3); await as(a)('save_reflection', { p_session: id, p_answers: { q1: 'Because.' }, p_submit: true });
+  const again = await send(a, id, 5, 2); assert.equal(again.mine.offer, 5); assert.equal(again.result, null);
+  for (const [k, s] of [b, c, d, e].entries()) { await open(s, id); await send(s, id, k + 1, 5 - k); }
+  // While it is open nobody sees anyone else's answer
+  const g = await as(b)('get_state', { p_session: id }); assert.deepEqual(Object.keys(g.offer.mine).sort(), ['min_accept', 'offer', 'submitted_at']); assert.equal(g.offer.class, null); assert.equal(g.offer.result, null);
+  await fails(asApi(b, 'select * from public.offers'), /permission denied/); await fails(as(b)('instructor_offers', { p_session: id }), /not your|instructor|access/i);
+  assert.deepEqual(await row(a, id).then((r) => [r.status, Number(r.score), r.raw]), ['submitted', 100, null]);
+  await sql(`update public.sessions set closes_at = now() - interval '1 minute' where id = '${id}'`); await drain();
+  const list = await T('instructor_offers', { p_session: id }), by = Object.fromEntries(list.map((o) => [o.name, o]));
+  assert.equal(list.length, 5); assert.equal(new Set(list.map((o) => o.gave_to)).size, 5, 'everyone gets exactly one offer'); assert.equal(new Set(list.map((o) => o.got_from)).size, 5);
+  for (const o of list) {
+    assert.notEqual(o.gave_to, o.name); assert.equal(by[o.gave_to].got_from, o.name); assert.equal(o.gave_min, by[o.gave_to].min_accept); assert.equal(o.got_offer, by[o.got_from].offer);
+    const yes = o.offer >= o.gave_min; assert.equal(o.gave_accepted, yes); assert.equal(Number(o.earned_proposer), yes ? 10 - o.offer : 0); assert.equal(Number(by[o.gave_to].earned_responder), yes ? o.offer : 0);
+  }
+  const mine = await as(a)('get_state', { p_session: id }), text = JSON.stringify(mine.offer);
+  assert.ok(mine.offer.result); assert.equal(mine.offer.class.students, 5); assert.deepEqual(mine.offer.class.offers, [1, 2, 3, 4, 5]); assert.equal(mine.offer.closed, true);
+  for (const s of [b, c, d, e]) assert.ok(!text.includes(uid[s])); assert.ok(!/Student \d/.test(text), 'no names');
+  await fails(send(a, id, 1, 1), /due date/); assert.equal((await offerOf(z, id)).mine, null); assert.equal((await row(z, id)).score, null);
+  // An extension for one student: matched on their own, and nobody else's result changes
+  const before = JSON.stringify(await T('instructor_offers', { p_session: id }));
+  await T('instructor_set_extension', { p_session: id, p_user: uid[z], p_due: days(1) }); await open(z, id); await send(z, id, 3, 1);
+  assert.equal((await offerOf(z, id)).class, null, 'no peeking before the end'); await fails(send(a, id, 1, 1), /due date/); assert.ok((await offerOf(a, id)).result);
+  await T('instructor_control', { p_session: id, p_action: 'finish_all' });
+  const after = await T('instructor_offers', { p_session: id }), late = after.find((o) => o.email === z);
+  assert.equal(JSON.stringify(after.filter((o) => o.email !== z)), before); assert.ok(late.matched_at && late.gave_to !== late.name && late.got_from !== late.name && late.gave_to !== late.got_from);
+  const ex = await T('export_class', { p_class: classId }); assert.equal(Number(ex.assignments[id].scores[uid[a]].score), 100);
+});
+
+test('dictator assignment and very small classes', async () => {
+  const [a, b, c] = S, id = await create('ultimatum', { variant: 'dictator', pie: 20 });
+  for (const s of [a, b]) await open(s, id); await send(a, id, 0, 7); await send(b, id, 12);
+  await T('instructor_control', { p_session: id, p_action: 'finish' });
+  const x = await offerOf(a, id); assert.equal(x.mine.min_accept, null); assert.deepEqual([Number(x.result.earned_proposer), Number(x.result.earned_responder)], [20, 12]); assert.equal(x.class, null, 'with fewer than 5, the class table stays hidden');
+  const one = await create('ultimatum', {}); await open(c, one); await send(c, one, 4, 4); await T('instructor_control', { p_session: one, p_action: 'finish' });
+  const y = await offerOf(c, one); assert.equal(y.closed, true); assert.equal(y.result, null); assert.equal(Number((await row(c, one)).score), 100, 'taking part still counts');
+  const none = await create('ultimatum', {}); await T('instructor_control', { p_session: none, p_action: 'finish' }); assert.equal((await as(a)('get_state', { p_session: none })).session.status, 'finished');
+});
+
+test('live strategy games are not assignments: no saved games, no offers, the timers and the chat stay', async () => {
+  for (const type of ['pd_live', 'public_goods', 'commons', 'ultimatum']) {
+    const s = await T('create_session', { p_class: classId, p_game_type: type, p_title: `live ${type}`, p_config: {} });
+    for (const e of S.slice(0, 4)) await open(e, s.id);
+    await T('instructor_control', { p_session: s.id, p_action: 'start' }); await drain();
+    const g = await as(S[0])('get_state', { p_session: s.id });
+    assert.equal(g.session.status, 'running'); assert.equal(g.session.round_no, 1); assert.ok(g.session.stage_ends_at, 'timed'); assert.equal(g.solo, undefined); assert.equal(g.offer, undefined); assert.equal(g.session.self_paced, false); assert.equal(g.reflection, undefined);
+    if (type === 'commons') assert.equal(g.session.stage, 'chat');
+    await fails(send(S[0], s.id, 3, 3), /does not take offers/); await fails(solo(uid[S[0]], { action: 'start', session_id: s.id }), /not an assignment/);
+    await T('instructor_control', { p_session: s.id, p_action: 'finish' }); await drain();
+    assert.equal((await as(S[0])('get_state', { p_session: s.id })).session.status, 'finished');
+  }
 });

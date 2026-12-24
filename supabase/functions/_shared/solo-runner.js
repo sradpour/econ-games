@@ -28,7 +28,7 @@ export async function runSolo({ user, service }, body) {
     if (!g.open) throw new Error('The due date has passed, so this round was not saved.');
     // Not the open round: it was already played (a double-click, a refresh or another tab). Send back where things stand.
     if (!g.active || g.active.id !== body.attempt_id || g.active.round_no !== round) return { played: false, solo: g.solo };
-    const problem = decisionProblem(g.game_type, g.config, body.decision);
+    const problem = decisionProblem(g.game_type, g.config, body.decision, g.active.state.open);
     if (problem) { const e = new Error(problem.message); e.field = problem.field; throw e; }
     const { attempt_id } = body;
     const p = playSolo(g.game_type, g.config, g.active.seed, g.active.state, round, body.decision);

@@ -27,7 +27,7 @@ const PLAIN = ['monopoly', 'competitive']; // no rivals: every round's best answ
 const seeds = scenarioSeeds('monopoly', { scenarios: 40 }, 12345);
 
 test('shared files are identical on the website and the server', () => {
-  for (const f of ['engine.js', 'bots.js', 'solo.js', 'rivals.js']) {
+  for (const f of ['engine.js', 'bots.js', 'solo.js', 'rivals.js', 'partners.js']) {
     assert.equal(readFileSync(new URL(`../site/lib/${f}`, import.meta.url), 'utf8'), readFileSync(new URL(`../supabase/functions/_shared/${f}`, import.meta.url), 'utf8'), f);
   }
 });
@@ -39,7 +39,7 @@ test('one definition of self-paced games; live stays the default everywhere', ()
     assert.equal(isSelfPaced(t, normalizeConfig(t, { pace: 'self' })), true);
     assert.equal(normalizeConfig(t, { pace: 'self', team_mode: 'teams' }).team_mode, 'individual');
   }
-  assert.equal(isSelfPaced('public_goods', { pace: 'self' }), false);
+  assert.equal(isSelfPaced('no_such_game', { pace: 'self' }), false);
   assert.equal(isSolo('costs', { pace: 'self' }), false);
   assert.ok(SOLO_GAMES.every((t) => SELF_PACED_GAMES.includes(t)));
   assert.equal(attemptLimit({ attempts: 'one' }), 1);

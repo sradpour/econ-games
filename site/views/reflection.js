@@ -42,7 +42,8 @@ export function reflectionBlock(g) {
 
 /** At the top of the results, so nobody misses that something is left to do. */
 export const reflectionReminder = (g) => (questionsLeft(g) ? html`<p class="note"><strong>One more step:</strong> your instructor asks ${keysOf(g.reflection).length === 1 ? 'a question' : `${keysOf(g.reflection).length} questions`} about the game. <button type="button" class="link" data-action="refl-go">Go to the ${keysOf(g.reflection).length === 1 ? 'question' : 'questions'}</button></p>` : '');
-export const classAverageLine = (g) => (g.class_average ? html`<p>Class average: <strong>${g.class_average.score}%</strong> (${g.class_average.students} students finished).</p>` : '');
+export const classAverageLine = (g) => (g.class_average?.per_round !== undefined ? html`<p>Class average: <strong>${{ commons: (v) => `$${v.toFixed(2)}`, public_goods: (v) => `${v} tokens` }[g.session.game_type]?.(Number(g.class_average.per_round)) || `${g.class_average.per_round} points`}</strong> a ${g.session.game_type === 'commons' && g.session.config.variant !== 'simple' ? 'season' : 'round'} (${g.class_average.students} students finished).</p>`
+  : g.class_average ? html`<p>Class average: <strong>${g.class_average.score}%</strong> (${g.class_average.students} students finished).</p>` : '');
 
 const answers = () => Object.fromEntries(keysOf(store.game.reflection).map((k) => [k, ui()?.answers?.[k] ?? store.game.reflection.draft[k] ?? '']));
 const send = (submit) => (store.game.trial ? soloDemoReflect(answers(), submit, minWords(store.game)) : rpc('save_reflection', { p_session: store.game.session.id, p_answers: answers(), p_submit: submit }));

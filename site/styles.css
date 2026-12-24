@@ -915,6 +915,8 @@ details.rivals { margin: 0 0 12px; } details.rivals > summary { cursor: pointer;
   .topnav { flex-wrap: wrap; }
   .topnav > a { padding: 6px 8px; font-size: 1rem; }
   .settings-grid { grid-template-columns: minmax(0, 1fr); }
+  .review.wraps th, .review.wraps td { padding-inline: 4px; }
+  .matrix th, .matrix td { padding: 6px 4px; } .matrix { font-size: .85rem; } .matrix thead th, .matrix tbody th { font-size: .76rem; }
   .chart .tick, .chart .axis, .chart .ref-label { font-size: 21px; } /* the drawing shrinks to fit, so its text starts bigger */
 }
 /* Short windows (a phone on its side, or 200–400% zoom): don't let the top bar cover the page. */
@@ -968,3 +970,16 @@ input, select, textarea { min-width: 0; max-width: 100%; }
 .settings-grid .wide-field { grid-column: 1 / -1; }
 .answer-row { border-top: 1.5px dashed var(--line); padding: 10px 0; } .answer-row h3 { margin: 0 0 6px; font-size: 1.02rem; }
 .answer-row .answer { white-space: pre-wrap; margin: 4px 0; } .inline-field { display: flex; align-items: center; gap: 10px; } .inline-field input { width: 7em; }
+
+/* Strategy games as assignments */
+.partner-form { display: grid; gap: 14px; justify-items: start; margin: 14px 0; }
+.partner-form .field { max-width: 100%; } .partner-form input[type=number] { width: 9rem; } .partner-form td input[type=number] { width: 5.5rem; }
+.mini.rules-table th, .mini.rules-table td { text-align: left; }
+.rules-table .wide-cell { white-space: normal; min-width: 15rem; }
+.review.wraps th, .review.wraps td { white-space: normal; }
+.cast dt { white-space: nowrap; }
+.mini tfoot th { text-align: left; font: 700 .92rem var(--font-body); color: var(--ink); border-bottom: 0; }
+.offer-table { max-width: 26rem; }
+.partner-review .chart { max-width: 640px; }
+/* The narrowest phones: one button per line, so no word breaks */
+@media (max-width: 380px) { .partner-round .pd-buttons { grid-template-columns: minmax(0, 1fr); gap: 10px; } }

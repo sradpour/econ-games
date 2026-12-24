@@ -27,6 +27,50 @@ export function fairShare(info, config) {
   return Math.max(0, Math.floor((info.stock - info.capacity / config.growth) / info.group_size));
 }
 
+/** What a prisoner's dilemma strategy does next. history: [{ you, them }] as this player sees it. */
+export function pdMove(strat, history, rng) {
+  const them = history.map((x) => x.them), last = them[them.length - 1];
+  switch (strat) {
+    case 'tft': return history.length ? last : 'C';
+    case 'grim': return them.includes('D') ? 'D' : 'C';
+    case 'random': return rng() < 0.5 ? 'C' : 'D';
+    case 'allc': return 'C';
+    case 'alld': return 'D';
+    case 'tf2t': return them.length >= 2 && them.slice(-2).every((m) => m === 'D') ? 'D' : 'C';
+    default: return !history.length || history[history.length - 1].you === last ? 'C' : 'D'; // pavlov: win-stay, lose-shift
+  }
+}
+
+/** Oligopoly and monopolistic competition: near its own last price and the market's, with a small random drift. */
+export function rivalMove({ type: t, config: c, bench, bot, last: mine, lastPublic }, rng) {
+  const ref = mine?.price != null ? 0.5 * mine.price + 0.5 * (lastPublic?.market_price ?? mine.price) : bench.nash_price * (1 + bot.bias + between(rng, -0.2, 0.25));
+  const drift = mine && mine.profit < 0 ? -0.5 : between(rng, -0.4, 0.4);
+  const price = r2(clamp(ref + drift, c.mc_intercept, c.max_price));
+  if (t === 'oligopoly') return { participate: true, price };
+  const q = Math.round((mine?.demand ?? bench.nash_quantity) * between(rng, 0.95, 1.15));
+  return { participate: true, price, quantity: q, branding: bot.brand };
+}
+
+/** Tragedy of the commons: catch, extract or wait. bot.promise is what it said in the demo's chat. */
+export function commonsMove({ config: c, bot, info = {}, stage, round_no, last: mine }, rng) {
+  if (stage === 'chat') return { ready: true };
+  const promise = bot.promise?.round === round_no ? bot.promise.value : null;
+  if (info.variant === 'simple') {
+    const burned = mine && mine.extractors > 0 && mine.choice === 'wait';
+    if (bot.kind === 'greedy') return { choice: rng() < (promise ? 0.5 : 0.7) ? 'extract' : 'wait' };
+    if (promise === 'wait' && !burned) return { choice: 'wait' };
+    return { choice: burned && rng() < 0.6 ? 'extract' : rng() < 0.2 ? 'extract' : 'wait' };
+  }
+  const share = fairShare(info, c);
+  let want;
+  if (bot.kind === 'greedy') want = (promise ?? share) + Math.round(between(rng, 4, 8));
+  else if (bot.kind === 'copycat') {
+    const avg = mine && !mine.empty_lake && mine.others.length ? mine.others.reduce((s2, o) => s2 + o.catch, 0) / mine.others.length : share;
+    want = promise ?? Math.round(avg);
+  } else want = promise ?? share + Math.round(between(rng, -1, 1));
+  return { catch: clamp(Math.round(want), 0, c.max_catch) };
+}
+
 // Costs game: computer teams make the classic mistakes (or none).
 function costsBot(kind, config) {
   const m = costsModel(config);
@@ -62,28 +106,10 @@ export function botDecide(ctx, rng = Math.random) {
     const q = Math.max(0, Math.round(((P - c.mc_intercept) / c.mc_slope) * U(0.8, 1.2)));
     return { participate: true, price, quantity: q };
   }
-  if (t === 'oligopoly' || t === 'monopolistic') {
-    const ref = mine?.price != null ? 0.5 * mine.price + 0.5 * (lastPublic?.market_price ?? mine.price) : bench.nash_price * (1 + bot.bias + U(-0.2, 0.25));
-    const drift = mine && mine.profit < 0 ? -0.5 : U(-0.4, 0.4);
-    const price = r2(clamp(ref + drift, c.mc_intercept, c.max_price));
-    if (t === 'oligopoly') return { participate: true, price };
-    const q = Math.round((mine?.demand ?? bench.nash_quantity) * U(0.95, 1.15));
-    return { participate: true, price, quantity: q, branding: bot.brand };
-  }
+  if (t === 'oligopoly' || t === 'monopolistic') return rivalMove(ctx, rng);
   if (t === 'pd_live') {
-    const h = info.history || [];
     if (!bot.byMatch || bot.byMatch.match !== info.match) bot.byMatch = { match: info.match, strat: pickOne(rng, ['tft', 'tft', 'grim', 'random', 'allc', 'alld', 'pavlov', 'tf2t']) };
-    const them = h.map((x) => x.them), me = h.map((x) => x.you);
-    const last = them[them.length - 1];
-    switch (bot.byMatch.strat) {
-      case 'tft': return { move: h.length ? last : 'C' };
-      case 'grim': return { move: them.includes('D') ? 'D' : 'C' };
-      case 'random': return { move: rng() < 0.5 ? 'C' : 'D' };
-      case 'allc': return { move: 'C' };
-      case 'alld': return { move: 'D' };
-      case 'tf2t': return { move: them.length >= 2 && them.slice(-2).every((m) => m === 'D') ? 'D' : 'C' };
-      default: return { move: !h.length ? 'C' : (me[me.length - 1] === last ? 'C' : 'D') }; // pavlov
-    }
+    return { move: pdMove(bot.byMatch.strat, info.history || [], rng) };
   }
   if (t === 'public_goods') {
     if (stage === 'punish') {
@@ -99,24 +125,7 @@ export function botDecide(ctx, rng = Math.random) {
     const punished = mine.points_received > 0 ? 3 : 0;
     return { contribution: Math.round(clamp(0.5 * mine.contribution + 0.5 * avg - U(0, 2) + punished, 0, c.endowment)) };
   }
-  if (t === 'commons') {
-    if (stage === 'chat') return { ready: true };
-    const promise = bot.promise?.round === round_no ? bot.promise.value : null;
-    if (info.variant === 'simple') {
-      const burned = mine && mine.extractors > 0 && mine.choice === 'wait';
-      if (bot.kind === 'greedy') return { choice: rng() < (promise ? 0.5 : 0.7) ? 'extract' : 'wait' };
-      if (promise === 'wait' && !burned) return { choice: 'wait' };
-      return { choice: burned && rng() < 0.6 ? 'extract' : rng() < 0.2 ? 'extract' : 'wait' };
-    }
-    const share = fairShare(info, c);
-    let want;
-    if (bot.kind === 'greedy') want = (promise ?? share) + Math.round(U(4, 8));
-    else if (bot.kind === 'copycat') {
-      const avg = mine && !mine.empty_lake && mine.others.length ? mine.others.reduce((s2, o) => s2 + o.catch, 0) / mine.others.length : share;
-      want = promise ?? Math.round(avg);
-    } else want = promise ?? share + Math.round(U(-1, 1));
-    return { catch: clamp(Math.round(want), 0, c.max_catch) };
-  }
+  if (t === 'commons') return commonsMove(ctx, rng);
   if (t === 'ultimatum') {
     if (stage === 'offer') return { offer: Math.min(c.pie, Math.round(pickOne(rng, bot.offers) * c.pie / 10)) };
     return { accept: (info.offer ?? 0) >= Math.round(bot.threshold * c.pie / 10) };

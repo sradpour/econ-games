@@ -31,11 +31,16 @@ export const GAME_LABELS = {
 // The database has the same lists in private.self_paced_games() and private.solo_games(); a test keeps them equal.
 //   SELF_PACED_GAMES – can be created as an assignment: opens by itself, individual, optional due date.
 //   SOLO_GAMES       – played round by round in a saved game per student (solo.js). The others keep their own flow:
-//                      costs has its worksheet, the tournament has its strategy lab.
-export const SELF_PACED_GAMES = ['costs', 'monopoly', 'competitive', 'oligopoly', 'monopolistic', 'pd_tournament'];
-export const SOLO_GAMES = ['monopoly', 'competitive', 'oligopoly', 'monopolistic'];
+//                      costs has its worksheet, the tournament has its strategy lab, and in the ultimatum game each
+//                      student submits one offer and classmates are matched after the due date.
+export const SELF_PACED_GAMES = ['costs', 'monopoly', 'competitive', 'oligopoly', 'monopolistic', 'pd_tournament', 'pd_live', 'public_goods', 'commons', 'ultimatum'];
+export const SOLO_GAMES = ['monopoly', 'competitive', 'oligopoly', 'monopolistic', 'pd_live', 'public_goods', 'commons'];
 export const isSelfPaced = (gameType, config) => SELF_PACED_GAMES.includes(gameType) && config?.pace === 'self';
 export const isSolo = (gameType, config) => SOLO_GAMES.includes(gameType) && config?.pace === 'self';
+/** Ultimatum or dictator as an assignment: one offer each, matched with classmates once it closes. */
+export const isOffer = (gameType, config) => gameType === 'ultimatum' && config?.pace === 'self';
+/** Strategy games played with computer partners. Always graded by completion: points depend on the partners you get. */
+export const PARTNER_GAMES = ['pd_live', 'public_goods', 'commons'];
 /** How many attempts a student gets: a number, or null for unlimited. */
 export function attemptLimit(config) {
   if (config?.attempts === 'one') return 1;
@@ -61,9 +66,21 @@ const ASSIGNMENT = {
   ...REFLECTION,
 };
 
-// Defaults that differ when a game is an assignment. With the live game's brand strength, spending the maximum on
-// branding every round is always best; these leave a real choice about how much to spend and when to stop.
-export const ASSIGNMENT_DEFAULTS = { monopolistic: { brand_appeal: 0.3, brand_loyalty: 0.2 } };
+// The strategy games: no costs to vary, and no choice of grading
+const PARTNER_ASSIGNMENT = { pace: 'live', attempts: 'set', attempts_n: 3, practice: true, grade_by: 'completion', scenarios: 20, ...REFLECTION };
+
+// Defaults that differ when a game is an assignment.
+// Monopolistic competition: with the live game's brand strength, spending the maximum on branding every round is always
+// best; these leave a real choice about how much to spend and when to stop.
+// Strategy games: shorter, no chat (scripted replies could confuse students), and questions on, because the grade is
+// completion plus the written answers.
+export const ASSIGNMENT_DEFAULTS = {
+  monopolistic: { brand_appeal: 0.3, brand_loyalty: 0.2 },
+  pd_live: { matches: 5, min_rounds: 6, max_rounds: 12, reflect: true },
+  public_goods: { rounds_no_punish: 6, rounds_punish: 6, reflect: true },
+  commons: { chat: 'off', reflect: true },
+  ultimatum: { reflect: true },
+};
 
 const MARKET_COMMON = {
   rounds: 10,
@@ -133,6 +150,7 @@ export const DEFAULTS = {
     max_price: 20, max_quantity: 200,
   },
   pd_live: {
+    ...PARTNER_ASSIGNMENT,
     team_mode: 'individual', team_size: 4,
     matches: 3, min_rounds: 10, max_rounds: 20,
     round_seconds: 30,
@@ -152,6 +170,7 @@ export const DEFAULTS = {
     leaderboard: 'end', auto_advance: false,
   },
   public_goods: {
+    ...PARTNER_ASSIGNMENT,
     team_mode: 'individual', team_size: 1,
     group_size: 4, matching: 'partners',   // 'partners' (fixed groups) | 'strangers' (reshuffled every round)
     endowment: 20, mpcr: 0.4,              // each member earns mpcr × group total contributions
@@ -161,6 +180,7 @@ export const DEFAULTS = {
     leaderboard: 'end', auto_advance: true,
   },
   ultimatum: {
+    pace: 'live', ...REFLECTION,           // assignments: one offer each, matched after the due date
     team_mode: 'individual', team_size: 1,
     variant: 'ultimatum',                  // 'ultimatum' | 'dictator'
     pie: 10, rounds: 6,
@@ -168,6 +188,7 @@ export const DEFAULTS = {
     leaderboard: 'end', auto_advance: true,
   },
   commons: {
+    ...PARTNER_ASSIGNMENT,
     team_mode: 'individual', team_size: 1,
     variant: 'fishery',                    // 'fishery' (choose how many fish, lake regrows) | 'simple' (extract or wait)
     group_size: 3,
@@ -271,8 +292,21 @@ export function normalizeConfig(gameType, cfg = {}) {
     if (out.pace !== 'self') out.pace = 'live';
     if (!['one', 'unlimited'].includes(out.attempts)) out.attempts = 'set';
     out.attempts_n = clamp(Math.round(out.attempts_n), 1, 50);
-    if (out.grade_by !== 'completion') out.grade_by = 'performance';
     out.scenarios = clamp(Math.round(out.scenarios), 1, 50);
+  }
+  if (PARTNER_GAMES.includes(gameType)) {
+    out.grade_by = 'completion';
+    if (out.pace === 'self') {
+      // The computer partners are the same ones all game, so there is nobody to reshuffle and nobody to chat with.
+      out.team_mode = 'individual';
+      if ('matching' in out) out.matching = 'partners';
+      const whole = (k, lo, hi) => { out[k] = clamp(Math.round(out[k]), lo, hi); };
+      if (gameType === 'pd_live') { whole('matches', 1, 10); whole('min_rounds', 1, 30); whole('max_rounds', out.min_rounds, 30); }
+      if (gameType === 'public_goods') { whole('group_size', 2, 8); whole('endowment', 1, 1000); whole('rounds_no_punish', 0, 20); whole('rounds_punish', out.rounds_no_punish ? 0 : 1, 20); }
+      if (gameType === 'commons') { out.chat = 'off'; whole('group_size', 2, 8); whole('matches', 1, 5); whole('min_seasons', 1, 20); whole('max_seasons', out.min_seasons, 20); whole('rounds', 1, 30); }
+    }
+  } else if (SOLO_GAMES.includes(gameType)) {
+    if (out.grade_by !== 'completion') out.grade_by = 'performance';
     out.cost_change = clamp(out.cost_change, 0, 50);
     if (out.pace === 'self') {
       out.team_mode = 'individual'; out.round_seconds = 0;
@@ -290,6 +324,11 @@ export function normalizeConfig(gameType, cfg = {}) {
         if (gameType === 'monopolistic') out.brand_decay = clamp(out.brand_decay, 0, 0.95);
       }
     }
+  }
+  if (gameType === 'ultimatum') {
+    if (out.pace !== 'self') out.pace = 'live';
+    if (out.variant !== 'dictator') out.variant = 'ultimatum';
+    if (out.pace === 'self') { out.team_mode = 'individual'; out.pie = clamp(Math.round(out.pie), 1, 1000); }
   }
   if (gameType === 'pd_tournament') {
     if (out.pace !== 'self') out.pace = 'live';

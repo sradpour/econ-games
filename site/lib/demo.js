@@ -1,8 +1,10 @@
 // Demo mode: play any game alone in the browser against simulated players.
 // Uses the same engine as real games; nothing is sent to the server.
-import { startGame, resolveStage, normalizeConfig, benchmarks, attemptLimit, reflectionQuestions, wordCount, GAME_LABELS } from './engine.js';
+import { startGame, resolveStage, normalizeConfig, benchmarks, attemptLimit, reflectionQuestions, wordCount, isOffer, GAME_LABELS } from './engine.js';
 import { soloConfig, attemptSeed, startSolo, playSolo, decisionProblem } from './solo.js';
 import { BOT_COUNT, botProfile, botDecide, fairShare, pickOne } from './bots.js';
+import { exampleClass, split } from './offers.js';
+import { gameLabel } from './games.js';
 import { store, rerender } from './dom.js';
 
 const DEMO_CONFIG = {
@@ -182,11 +184,11 @@ let trial = null;
 
 export function startSoloDemo(gameType, config = {}, { title, back, note } = {}) {
   demo = null;
-  const c = soloConfig(gameType, config);
-  trial = { type: gameType, config: c, title: title || `${GAME_LABELS[gameType]} assignment (demo)`, back: back || '#/demo', note,
+  const c = gameType === 'ultimatum' ? normalizeConfig(gameType, { ...config, pace: 'self' }) : soloConfig(gameType, config);
+  trial = { type: gameType, config: c, title: title || `${gameLabel(gameType, true)} assignment (demo)`, back: back || '#/demo', note,
     seed: Math.floor(Math.random() * 4294967296), joined: false, passed: false, attempts: [], limit: attemptLimit(c),
     questions: Object.fromEntries(reflectionQuestions(c).map((q) => [q.key, q.text])), refl: { draft: {}, answers: null, submitted_at: null } };
-  store.ui.refl = null;
+  store.ui.refl = null; store.ui.offer = null; store.ui.pg = null; store.ui.preview = null; store.ui.soloMoved = null; store.ui.soloActAt = 0;
   store.ui.quiz = null;
   publishTrial();
 }
@@ -203,7 +205,7 @@ export function soloDemoAct({ action, round_no, decision }) {
   }
   let played = false;
   if (action === 'decide' && active && active.round_no === round_no) {
-    const bad = decisionProblem(t.type, t.config, decision);
+    const bad = decisionProblem(t.type, t.config, decision, active.info);
     if (bad) throw Object.assign(new Error(bad.message), { field: bad.field });
     const p = playSolo(t.type, t.config, active.seed, active.state, round_no, decision);
     active.rounds.push({ round_no, info: active.info, result: p.result, review: p.review, hint: p.hint });
@@ -213,7 +215,23 @@ export function soloDemoAct({ action, round_no, decision }) {
   }
   return { played, solo: trialState() };
 }
-const trialReflection = () => ({ questions: trial.questions, ready: trial.attempts.some((a) => a.status === 'submitted'), open: true, ...trial.refl });
+// Ultimatum and dictator: the student's own offer, then (on request) a result with a made-up class
+const trialOffer = () => ({ open: !trial.result, closed: !!trial.result, mine: trial.offer || null, result: trial.result || null, class: trial.class || null });
+export function offerDemoSave(offer, min) {
+  trial.offer = { offer, min_accept: trial.config.variant === 'dictator' ? null : min, submitted_at: new Date().toISOString() };
+  return trialOffer();
+}
+export function offerDemoResult() {
+  const { offer, min_accept: min } = trial.offer, { pie } = trial.config, dictator = min === null;
+  const { offers, mins } = exampleClass(pie), any = (list) => list[Math.floor(Math.random() * list.length)];
+  const theirMin = dictator ? null : any(mins), theirOffer = any(offers), gave = split(offer, theirMin, pie), got = split(theirOffer, min, pie);
+  trial.result = { gave_min: theirMin, gave_accepted: gave.yes, earned_proposer: gave.proposer, got_offer: theirOffer, got_accepted: got.yes, earned_responder: got.responder };
+  const up = (x, y) => x - y;
+  trial.class = { students: offers.length + 1, offers: [...offers, offer].sort(up), mins: dictator ? null : [...mins, min].sort(up) };
+  trial.note = 'Example with made-up classmates. In a real assignment these are the choices your class made.';
+  publishTrial();
+}
+const trialReflection = () => ({ questions: trial.questions, ready: !!trial.offer || trial.attempts.some((a) => a.status === 'submitted'), open: true, ...trial.refl });
 /** The same checks the database makes when a student saves or submits answers. */
 export function soloDemoReflect(answers, submit, min) {
   if (submit) for (const k of Object.keys(trial.questions).sort()) {
@@ -239,7 +257,7 @@ function publishTrial() {
     session: { id: `trial-${t.type}`, title: t.title, game_type: t.type, config: t.config, status: 'running', round_no: 0, stage: 'play',
       stage_ends_at: null, team_mode: 'individual', team_cap: 1, class_name: 'Demo', player_count: 1, self_paced: true, open_for_me: true, attempt_limit: t.limit, closes_at: null },
     joined: t.joined, me: { passed_check: t.passed, team_id: 'me', is_captain: true, required: true, decision: null },
-    team: { id: 'me', name: 'You', members: [{ name: 'You', is_me: true }] }, results: [], public: [], outputs: {}, solo: trialState(),
+    team: { id: 'me', name: 'You', members: [{ name: 'You', is_me: true }] }, results: [], public: [], outputs: {}, ...(isOffer(t.type, t.config) ? { offer: trialOffer() } : { solo: trialState() }),
     ...(Object.keys(t.questions).length ? { reflection: trialReflection() } : {}),
   };
   rerender();

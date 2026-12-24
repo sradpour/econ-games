@@ -1,8 +1,10 @@
 // Game catalogue: descriptions, instructor settings and comprehension checks.
-import { DEFAULTS, GAME_LABELS, normalizeConfig, variableCost, marginalCost, marginalProduct, laborHours, fixedMarketPrice, benchmarks, costsModel } from './engine.js';
+import { DEFAULTS, GAME_LABELS, normalizeConfig, variableCost, marginalCost, marginalProduct, laborHours, fixedMarketPrice, benchmarks, costsModel, PARTNER_GAMES } from './engine.js';
 import { hasRivals, rivalCount, outlook, roundConfig, brandAfter } from './rivals.js';
 
 export { GAME_LABELS, normalizeConfig };
+/** The game's name. As an assignment, the repeated prisoner's dilemma is not "live". */
+export const gameLabel = (gameType, assignment) => (assignment && gameType === 'pd_live' ? "Repeated prisoner's dilemma" : GAME_LABELS[gameType]);
 export const MARKETS = ['competitive', 'monopolistic', 'oligopoly', 'monopoly'];
 
 // Production stories: same economics, different names. Instructors can edit every label and number.
@@ -114,9 +116,26 @@ export function brandTable(c, info, price) {
 }
 
 const n2 = (v) => String(Math.round(v * 100) / 100);
+
+/** Public goods: what you earn for a few contributions, by what the others put in on average. No formula needed. */
+export function potTable(c) {
+  const steps = [...new Set([0, 0.25, 0.5, 0.75, 1].map((x) => Math.round(x * c.endowment)))];
+  const others = [...new Set([0, 0.5, 1].map((x) => Math.round(x * c.endowment)))];
+  return { others, rows: steps.map((mine) => ({ mine, earn: others.map((o) => Math.round((c.endowment - mine + c.mpcr * (mine + (c.group_size - 1) * o)) * 100) / 100) })) };
+}
+/** Fishery: what happens to the lake if everyone catches the same number. */
+export function lakeTable(c, stock, capacity) {
+  const n = c.group_size, step = [1, 2, 5, 10, 20, 50].find((x) => c.max_catch / x <= 6) || 100;
+  const each = []; for (let k = 0; k < c.max_catch; k += step) each.push(k);
+  return [...each, c.max_catch].map((e) => { const caught = Math.min(stock, e * n), left = stock - caught;
+    return { each: e, caught, left, next: Math.min(capacity, Math.floor(left * c.growth + 1e-9)), empty: left === 0 }; });
+}
+
 /** The formula behind the table, for a footnote. Nobody needs it to play. */
 export function equationNote(gameType, c, info = {}, spend = 0) {
   const many = c.product_plural;
+  if (gameType === 'public_goods') return `earnings = ${c.endowment} − your tokens + ${n2(c.mpcr)} × all the tokens in the pot, yours included.`;
+  if (gameType === 'commons') return c.variant === 'simple' ? '' : `fish next season = ${n2(c.growth)} × (fish now − fish caught), but never more than ${c.fish_per_member * c.group_size}.`;
   if (gameType === 'monopoly') return `Q = ${n2(c.demand_a)} − ${n2(c.demand_b)} × P, where P is your price and Q is how many ${many} buyers want.`;
   if (gameType === 'competitive') return c.difficulty === 'hard' ? '' : `marginal cost = $${c.mc_intercept.toFixed(2)} + $${n3(c.mc_slope)} × Q, where Q is how many ${many} you make.`;
   const look = myLook(gameType, c, info, spend);
@@ -148,6 +167,30 @@ const soloTerms = (c) => [
   `Marginal cost is what one more ${c.product} costs you to make. Marginal revenue is what one more ${c.product} adds to your sales.`,
   'Sitting out means closing for the round. You make and sell nothing, and you still pay the rent.',
 ];
+
+/** The commons as an assignment: computer players, no chat, no clock */
+function lakeRulesSelf(c, n) {
+  const others = n === 2 ? 'one computer player, who is not a classmate' : `${n - 1} computer players. They are not classmates`;
+  if (c.variant === 'simple') {
+    const pool = c.pool_per_member * n;
+    return [
+      `Your group is you and ${others}. Each round your group shares a pool worth ${money2(pool)}.`,
+      'Everyone chooses Extract or Wait at the same time.',
+      `If everyone waits, the pool grows to ${money2(pool * c.multiplier)} and is split equally: ${money2(pool * c.multiplier / n)} each.`,
+      `If anyone extracts, the players who extracted split the ${money2(pool)}, and those who waited get nothing.`,
+      `The same group plays ${c.rounds} rounds. You find out how the computer players were programmed after the game.`,
+    ];
+  }
+  const cap = c.fish_per_member * n;
+  return [
+    `You share a lake with ${others}. The lake holds up to ${cap} fish and starts full.`,
+    `Each season, everyone chooses how many fish to catch, from 0 to ${c.max_catch}. Each fish earns you ${money2(c.fish_price)}.`,
+    `The fish left in the lake ${c.growth === 2 ? 'double' : `multiply by ${c.growth}`} before the next season, up to ${cap}. A table shows what happens to the lake. If the lake is emptied, the fishing game ends.`,
+    'If your group asks for more fish than the lake has, the fish are shared in proportion to what each player asked for.',
+    `${c.min_seasons === c.max_seasons ? `A fishing game lasts ${c.min_seasons} seasons.` : `A fishing game lasts between ${c.min_seasons} and ${c.max_seasons} seasons. You are not told which season is the last.`}${c.matches > 1 ? ` There are ${c.matches} fishing games. Each starts with a full lake, and the computer players may play differently.` : ''}`,
+    'You find out how the computer players were programmed after the game.',
+  ];
+}
 
 const rivalLines = (gameType, c) => [
   `Your ${rivalCount(gameType)} rivals are computer players, not classmates. They have the same costs as you, and they set their prices at the same time as you.`,
@@ -208,7 +251,14 @@ export const GAME_INFO = {
   },
   pd_live: {
     short: 'You are paired with an anonymous classmate and choose to cooperate or defect, round after round.',
-    rules: (c) => [
+    shortSelf: 'You choose to cooperate or defect, round after round, with one computer partner after another.',
+    rules: (c) => c.pace === 'self' ? [
+      `Your partners are ${c.matches === 1 ? 'one computer player, not a classmate' : `${c.matches} computer players, not classmates. You play one match with each`}.`,
+      'Each round you both choose Cooperate or Defect at the same time.',
+      `Both cooperate: ${c.payoff_R} points each. Both defect: ${c.payoff_P} each. If one defects and the other cooperates, the defector gets ${c.payoff_T} and the cooperator ${c.payoff_S}.`,
+      c.min_rounds === c.max_rounds ? `A match lasts ${c.min_rounds} rounds.` : `A match lasts between ${c.min_rounds} and ${c.max_rounds} rounds. You are not told which round is the last.`,
+      'Each partner is programmed to play in its own way. Some react to what you do. You find out how they were programmed after the game.',
+    ] : [
       'You are paired with a classmate. Neither of you knows who the other is.',
       'Each round you both choose Cooperate or Defect at the same time.',
       `Both cooperate: ${c.payoff_R} each. Both defect: ${c.payoff_P} each. If one defects and the other cooperates, the defector gets ${c.payoff_T} and the cooperator ${c.payoff_S}.`,
@@ -226,7 +276,17 @@ export const GAME_INFO = {
   },
   public_goods: {
     short: 'In anonymous groups, decide how much of your tokens to put into a shared pot that benefits everyone.',
-    rules: (c) => [
+    shortSelf: 'You and a few computer players decide how many tokens to put into a shared pot that benefits everyone.',
+    rules: (c) => c.pace === 'self' ? [
+      `Your group is you and ${c.group_size === 2 ? 'one computer player, who is not a classmate' : `${c.group_size - 1} computer players. They are not classmates`}. The group stays the same all game.`,
+      `Each round everyone gets ${c.endowment} tokens and decides how many to put into the group's pot. You keep the rest.`,
+      `Everyone in the group, including you, earns ${c.mpcr} tokens for every token in the pot, no matter who put it there. A table shows what you would earn.`,
+      ...(c.rounds_punish > 0 ? [
+        c.rounds_no_punish > 0 ? `The game has two parts. In Part 1 (${c.rounds_no_punish} rounds) you only choose how much to put in.` : 'Each round has two steps.',
+        `${c.rounds_no_punish > 0 ? `In Part 2 (${c.rounds_punish} rounds) there is a second step.` : ''} After everyone has put tokens in, you see what each player put in and can give deduction points. Each point costs you ${c.punish_cost} and takes ${c.punish_impact} from that player. The computer players can give points too.`.trim(),
+      ] : []),
+      'You find out how the computer players were programmed after the game.',
+    ] : [
       `Each round you get ${c.endowment} tokens and decide how many to put into your group's pot. You keep the rest.`,
       `Everyone in your group, including you, earns ${c.mpcr} tokens for every token in the pot.`,
       c.matching === 'partners' ? 'Your group stays the same all game.' : 'Groups are reshuffled every round.',
@@ -237,7 +297,20 @@ export const GAME_INFO = {
   },
   ultimatum: {
     short: 'Split a pot of money with an anonymous partner. In the ultimatum version they can reject your offer.',
-    rules: (c) => c.variant === 'dictator' ? [
+    shortSelf: 'Decide how to split a pot of money with a classmate. After the due date, classmates are matched at random.',
+    rules: (c) => c.pace === 'self' ? [
+      `You split $${c.pie} with classmates. There are no computer players. Nobody in the class learns who they were matched with, but your instructor can see it.`,
+      ...(c.variant === 'dictator' ? [
+        `You make one choice: how much of the $${c.pie} you give to a classmate. You keep the rest. The other person has no say.`,
+        'After the due date, everyone is matched at random. One classmate gets what you gave, and you get what another classmate gave.',
+      ] : [
+        `You make two choices. First, your offer: how much of the $${c.pie} you would give a classmate. You would keep the rest.`,
+        'Second, the smallest offer you would accept from someone else.',
+        'After the due date, everyone is matched at random. Your offer goes to one classmate, and you get an offer from another.',
+        'If an offer is at least the smallest one the other person accepts, the money is split that way. If it is smaller, both of you get $0 from that split.',
+      ]),
+      'You can change your answer until the due date. This is a made-up situation: no real money is paid.',
+    ] : c.variant === 'dictator' ? [
       `Each round you are paired at random. One of you, the proposer, splits $${c.pie}.`,
       'The other person simply receives whatever the proposer offers.',
       'Roles are assigned at random each round. Partners are anonymous.',
@@ -249,8 +322,10 @@ export const GAME_INFO = {
   },
   commons: {
     short: 'Share a fishing lake with two anonymous classmates. Catch fish now, or leave some so the lake refills.',
+    shortSelf: 'Share a fishing lake with computer players. Catch fish now, or leave some so the lake refills.',
     rules: (c) => {
       const n = c.group_size;
+      if (c.pace === 'self') return lakeRulesSelf(c, n);
       const who = c.variant === 'simple' ? 'Player' : 'Fisher';
       const chat = c.chat === 'off' ? [] : [
         `${c.chat === 'later' ? 'Later in the game, before' : 'Before'} each decision you get ${c.chat_seconds ? `${c.chat_seconds} seconds` : 'time'} to message your group. Names are hidden: you appear as ${who} A, B or C. Your instructor can see who wrote what.`,
@@ -297,6 +372,9 @@ export const GAME_INFO = {
   },
 };
 
+/** One line about the game, for the way it is played. */
+export const gameShort = (gameType, c) => (c?.pace === 'self' && GAME_INFO[gameType].shortSelf) || GAME_INFO[gameType].short;
+
 const money2 = (v) => { const n = Number(v); return `$${n.toLocaleString(undefined, Number.isInteger(n) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; };
 const money2c = (v) => `$${(Math.round(Number(v) * 100) / 100).toFixed(2)}`;
 const pctTxt = (v) => `${Math.round(Number(v) * 100)}%`;
@@ -327,6 +405,10 @@ export const SUGGESTED_QUESTIONS = {
   monopolistic: ['How did you decide how much to spend on branding?', 'When does it stop making sense to invest in your brand, and why?'],
   pd_tournament: ['What did you expect other strategies to do, and how did yours respond?'],
   costs: ['Which costs did not matter when you decided whether to open, and why?'],
+  pd_live: ['How did you decide when to cooperate and when to defect? Did it change from partner to partner?', 'Why can two people who both want to earn more end up both defecting?'],
+  public_goods: ['How did you decide how many tokens to put in?', 'What changed once players could take tokens away from each other, and why?'],
+  commons: ['How did you decide how much to take?', 'Why do people use up a shared resource even when everyone would gain by saving it? What could stop that?'],
+  ultimatum: ['How did you choose your offer?', 'Why might someone turn down an offer that would leave them with more money than nothing?'],
 };
 function reflectionSettings(when) {
   const on = (c) => when(c) && c.reflect === true;
@@ -345,6 +427,14 @@ const soloSettings = [
   S('scenarios', 'Different scenarios', 'number', 'Sets of numbers. Each student gets them in a different order, one per attempt, so classmates rarely have the same one. 1 = everyone gets the same numbers.', { min: 1, max: 50, step: 1, showIf: self }),
   S('cost_change', 'Costs differ between scenarios by up to ±%', 'number', 'Wage, raw material price and fixed cost. This is what makes the best answers different, so keep it above 0.', { min: 0, max: 50, step: 5, showIf: self }),
   S('practice', 'Practice round first (not scored)', 'bool', '', { showIf: self }),
+  ...reflectionSettings(self),
+];
+// Strategy games with computer partners: always graded by completion, plus the written answers
+const partnerSettings = [
+  pace('Assignment: it opens as soon as you create it. Each student plays alone with computer players, at their own pace, with no timer and no chat.'),
+  { ...attemptSettings[0], help: 'After each attempt students see how their partners were programmed. The next attempt has new partners.' }, attemptSettings[1],
+  S('practice', 'Practice round first', 'bool', '', { showIf: self }),
+  S('scenarios', 'Different sets of partners', 'number', 'Each student gets them in a different order, one per attempt, so classmates rarely have the same partners. 1 = everyone gets the same ones.', { min: 1, max: 50, step: 1, showIf: self }),
   ...reflectionSettings(self),
 ];
 const marketTiming = [
@@ -455,15 +545,16 @@ export const SETTINGS = {
     S('demand_noise', 'Random demand shocks', 'number', '0 = demand is exactly as shown.', { min: 0, max: 0.5, step: 0.05, showIf: live }),
     S('max_price', 'Highest allowed price ($)', 'number', '', { min: 1, showIf: live }), S('max_quantity', 'Highest allowed quantity', 'number', '', { min: 1, showIf: live }),
     ...onlyLive(display)],
-  pd_live: [...teamSettings,
-    S('matches', 'Matches (new random partner each)', 'number', '', { min: 1, max: 20, step: 1 }),
+  pd_live: [...partnerSettings, ...onlyLive(teamSettings),
+    S('matches', 'Matches (new random partner each)', 'number', '', { min: 1, max: 20, step: 1, showIf: live }),
+    S('matches', 'Computer partners (one match with each)', 'number', 'From 1 to 10. They play in different ways; every student meets one that copies them and one that always defects.', { min: 1, max: 10, step: 1, showIf: self }),
     S('min_rounds', 'Shortest match (rounds)', 'number', 'Each match has a hidden random length in this range.', { min: 1, step: 1 }),
     S('max_rounds', 'Longest match (rounds)', 'number', '', { min: 1, step: 1 }),
-    S('round_seconds', 'Seconds per round', 'number', '0 = no timer.', { min: 0, step: 5 }),
-    S('auto_advance', 'End round early when everyone has chosen', 'bool', ''),
+    ...onlyLive([S('round_seconds', 'Seconds per round', 'number', '0 = no timer.', { min: 0, step: 5 }),
+      S('auto_advance', 'End round early when everyone has chosen', 'bool', '')]),
     S('payoff_R', 'Both cooperate (each)', 'number', '', { step: 1 }), S('payoff_P', 'Both defect (each)', 'number', '', { step: 1 }),
     S('payoff_T', 'Defect vs cooperate: defector', 'number', '', { step: 1 }), S('payoff_S', 'Defect vs cooperate: cooperator', 'number', '', { step: 1 }),
-    S('leaderboard', 'Leaderboard', 'select', '', { options: [['end', 'Show at the end'], ['live', 'Show after every round'], ['never', 'Never show students']] })],
+    ...onlyLive([S('leaderboard', 'Leaderboard', 'select', '', { options: [['end', 'Show at the end'], ['live', 'Show after every round'], ['never', 'Never show students']] })])],
   pd_tournament: [
     pace('Assignment: strategy writing opens as soon as you create it, and each student enters alone. You run the tournament after the due date.'),
     ...onlyLive(teamSettings),
@@ -475,38 +566,43 @@ export const SETTINGS = {
     S('payoff_R', 'Both cooperate (each)', 'number', '', { step: 1 }), S('payoff_P', 'Both defect (each)', 'number', '', { step: 1 }),
     S('payoff_T', 'Defect vs cooperate: defector', 'number', '', { step: 1 }), S('payoff_S', 'Defect vs cooperate: cooperator', 'number', '', { step: 1 }),
     ...reflectionSettings(self)],
-  public_goods: [
-    S('group_size', 'Group size', 'number', 'Leftover students are spread across groups.', { min: 2, max: 10, step: 1 }),
-    S('matching', 'Groups', 'select', '', { options: [['partners', 'Partners: same group all game'], ['strangers', 'Strangers: reshuffled every round']] }),
+  public_goods: [...partnerSettings,
+    S('group_size', 'Group size', 'number', 'Leftover students are spread across groups.', { min: 2, max: 10, step: 1, showIf: live }),
+    S('group_size', 'Group size, with the student', 'number', 'From 2 to 8. The others are computer players.', { min: 2, max: 8, step: 1, showIf: self }),
+    S('matching', 'Groups', 'select', '', { options: [['partners', 'Partners: same group all game'], ['strangers', 'Strangers: reshuffled every round']], showIf: live }),
     S('endowment', 'Tokens per round', 'number', '', { min: 1, step: 1 }),
     S('mpcr', 'Return per token in the pot', 'number', 'Each member earns this × group total. Classic value 0.4 (×1.6 split 4 ways).', { min: 0.05, max: 1, step: 0.05 }),
     S('rounds_no_punish', 'Rounds without punishment', 'number', '', { min: 0, step: 1 }),
     S('rounds_punish', 'Rounds with punishment', 'number', 'Played after the rounds without punishment.', { min: 0, step: 1 }),
-    S('contribute_seconds', 'Seconds to contribute', 'number', '', { min: 0, step: 5 }),
-    S('punish_seconds', 'Seconds to punish', 'number', '', { min: 0, step: 5 }),
+    S('contribute_seconds', 'Seconds to contribute', 'number', '', { min: 0, step: 5, showIf: live }),
+    S('punish_seconds', 'Seconds to punish', 'number', '', { min: 0, step: 5, showIf: live }),
     S('punish_cost', 'Cost per point to the punisher', 'number', '', { min: 0, step: 0.5 }),
     S('punish_impact', 'Deduction per point received', 'number', '', { min: 0, step: 0.5 }),
     S('max_punish_points', 'Max points a player can assign per round', 'number', '', { min: 0, step: 1 }),
-    S('auto_advance', 'End stage early when everyone has decided', 'bool', ''),
-    S('leaderboard', 'Leaderboard', 'select', '', { options: [['end', 'Show at the end'], ['live', 'Show after every round'], ['never', 'Never show students']] })],
+    S('auto_advance', 'End stage early when everyone has decided', 'bool', '', { showIf: live }),
+    S('leaderboard', 'Leaderboard', 'select', '', { options: [['end', 'Show at the end'], ['live', 'Show after every round'], ['never', 'Never show students']], showIf: live })],
   ultimatum: [
+    pace('Assignment: it opens as soon as you create it. Each student makes one offer. There are no computer players: classmates are matched at random when it closes.'),
     S('variant', 'Version', 'select', 'Run both to compare: the dictator game removes the threat of rejection.', { options: [['ultimatum', 'Ultimatum (responder can reject)'], ['dictator', 'Dictator (no rejection)']] }),
     S('pie', 'Amount to split ($)', 'number', '', { min: 1, step: 1 }),
-    S('rounds', 'Rounds', 'number', 'New random partner and role each round.', { min: 1, step: 1 }),
-    S('offer_seconds', 'Seconds to offer', 'number', '', { min: 0, step: 5 }),
-    S('respond_seconds', 'Seconds to respond', 'number', '', { min: 0, step: 5, showIf: (c) => c.variant !== 'dictator' }),
-    S('auto_advance', 'End stage early when everyone has decided', 'bool', ''),
-    S('leaderboard', 'Leaderboard', 'select', '', { options: [['end', 'Show at the end'], ['live', 'Show after every round'], ['never', 'Never show students']] })],
-  commons: [
+    ...onlyLive([S('rounds', 'Rounds', 'number', 'New random partner and role each round.', { min: 1, step: 1 }),
+      S('offer_seconds', 'Seconds to offer', 'number', '', { min: 0, step: 5 }),
+      S('respond_seconds', 'Seconds to respond', 'number', '', { min: 0, step: 5, showIf: (c) => c.variant !== 'dictator' }),
+      S('auto_advance', 'End stage early when everyone has decided', 'bool', ''),
+      S('leaderboard', 'Leaderboard', 'select', '', { options: [['end', 'Show at the end'], ['live', 'Show after every round'], ['never', 'Never show students']] })]),
+    ...reflectionSettings(self)],
+  commons: [...partnerSettings,
     S('variant', 'Version', 'select', 'Fishery: the lake regrows from what is left, so overuse builds up over time. Simple: one extract-or-wait choice per round.',
       { options: [['fishery', 'Fishery (choose a catch)'], ['simple', 'Simple (extract or wait)']] }),
-    S('group_size', 'Group size', 'number', 'Leftover students are added to some groups.', { min: 2, max: 8, step: 1 }),
-    S('matching', 'Groups', 'select', '', { options: [['partners', 'Partners: same group throughout'], ['strangers', 'Strangers: new random group every season/round']] }),
+    S('group_size', 'Group size', 'number', 'Leftover students are added to some groups.', { min: 2, max: 8, step: 1, showIf: live }),
+    S('group_size', 'Group size, with the student', 'number', 'From 2 to 8. The others are computer players.', { min: 2, max: 8, step: 1, showIf: self }),
+    S('matching', 'Groups', 'select', '', { options: [['partners', 'Partners: same group throughout'], ['strangers', 'Strangers: new random group every season/round']], showIf: live }),
     S('chat', 'Anonymous group chat before deciding', 'select', 'Students message their group as Fisher A, B, C. You can read every message with names.',
-      { options: [['on', 'On every season/round'], ['off', 'Off'], ['later', 'Off in the first half, on in the second (compare)']] }),
-    S('chat_seconds', 'Seconds to chat', 'number', 'Chat ends early when everyone clicks Ready.', { min: 0, step: 15, showIf: (c) => c.chat !== 'off' }),
-    S('decide_seconds', 'Seconds to decide', 'number', '0 = no timer.', { min: 0, step: 5 }),
-    S('matches', 'Fishing games', 'number', 'Each starts with full lakes and new groups. Use 2 with chat "Off in the first half" to compare.', { min: 1, max: 10, step: 1, showIf: (c) => c.variant !== 'simple' }),
+      { options: [['on', 'On every season/round'], ['off', 'Off'], ['later', 'Off in the first half, on in the second (compare)']], showIf: live }),
+    S('chat_seconds', 'Seconds to chat', 'number', 'Chat ends early when everyone clicks Ready.', { min: 0, step: 15, showIf: (c) => live(c) && c.chat !== 'off' }),
+    S('decide_seconds', 'Seconds to decide', 'number', '0 = no timer.', { min: 0, step: 5, showIf: live }),
+    S('matches', 'Fishing games', 'number', 'Each starts with full lakes and new groups. Use 2 with chat "Off in the first half" to compare.', { min: 1, max: 10, step: 1, showIf: (c) => live(c) && c.variant !== 'simple' }),
+    S('matches', 'Fishing games', 'number', 'From 1 to 5. Each starts with a full lake and computer players who may play differently.', { min: 1, max: 5, step: 1, showIf: (c) => self(c) && c.variant !== 'simple' }),
     S('min_seasons', 'Shortest fishing game (seasons)', 'number', 'Each fishing game has a hidden random length in this range.', { min: 1, step: 1, showIf: (c) => c.variant !== 'simple' }),
     S('max_seasons', 'Longest fishing game (seasons)', 'number', '', { min: 1, step: 1, showIf: (c) => c.variant !== 'simple' }),
     S('fish_per_member', 'Lake size per group member (fish)', 'number', 'Lake capacity = this × group size (60 for a group of 3).', { min: 1, step: 1, showIf: (c) => c.variant !== 'simple' }),
@@ -516,8 +612,8 @@ export const SETTINGS = {
     S('rounds', 'Rounds', 'number', '', { min: 1, max: 30, step: 1, showIf: (c) => c.variant === 'simple' }),
     S('pool_per_member', 'Pool per group member ($)', 'number', 'Pool = this × group size ($30 for a group of 3).', { min: 1, step: 1, showIf: (c) => c.variant === 'simple' }),
     S('multiplier', 'If everyone waits, the pool is multiplied by', 'number', '', { min: 1, step: 0.5, showIf: (c) => c.variant === 'simple' }),
-    S('auto_advance', 'End stage early when everyone has decided', 'bool', ''),
-    S('leaderboard', 'Leaderboard', 'select', '', { options: [['end', 'Show at the end'], ['live', 'Show after every round'], ['never', 'Never show students']] })],
+    S('auto_advance', 'End stage early when everyone has decided', 'bool', '', { showIf: live }),
+    S('leaderboard', 'Leaderboard', 'select', '', { options: [['end', 'Show at the end'], ['live', 'Show after every round'], ['never', 'Never show students']], showIf: live })],
 };
 
 export const defaultsFor = (gameType) => ({ ...DEFAULTS[gameType] });
@@ -537,6 +633,7 @@ const cents = (v) => `${v < 0 ? '−' : ''}$${Math.abs(v).toFixed(2)}`;
  * Returns { note, head, rows } or null (games without costs, and hard mode, where working costs out is the point).
  */
 export function quizTable(gameType, cfg) {
+  if (cfg?.pace === 'self' && PARTNER_GAMES.includes(gameType)) return partnerQuizTable(gameType, normalizeConfig(gameType, cfg));
   if (!MARKETS.includes(gameType)) return null;
   const c = normalizeConfig(gameType, cfg), hard = c.difficulty === 'hard', mono = gameType === 'monopoly';
   const Units = c.product_plural.charAt(0).toUpperCase() + c.product_plural.slice(1);
@@ -559,8 +656,67 @@ export function quizTable(gameType, cfg) {
   };
 }
 
+function partnerQuizTable(gameType, c) {
+  const note = 'You see this table in every round.';
+  if (gameType === 'pd_live') {
+    const cell = (me, them) => `You ${me}, partner ${them}`;
+    return { note, head: ['Points', 'Partner cooperates', 'Partner defects'],
+      rows: [['You cooperate', cell(c.payoff_R, c.payoff_R), cell(c.payoff_S, c.payoff_T)], ['You defect', cell(c.payoff_T, c.payoff_S), cell(c.payoff_P, c.payoff_P)]] };
+  }
+  if (gameType === 'public_goods') {
+    const t = potTable(c);
+    return { note: 'What you would earn in a round. You see this table in every round.', data: t, head: ['You put in', ...t.others.map((o) => `If the others put in ${o} each`)], rows: t.rows.map((r) => [r.mine, ...r.earn.map(num2)]) };
+  }
+  if (c.variant === 'simple') return null;
+  const cap = c.fish_per_member * c.group_size, t = lakeTable(c, cap, cap);
+  return { note: 'What would happen to a full lake. In the game, the table changes with the number of fish.', data: t,
+    head: ['If everyone catches', 'Caught in all', 'Left in the lake', 'Fish next season'], rows: t.map((r) => [r.each, r.caught, r.left, r.next]) };
+}
+/** The quick check for strategy games played alone: nobody on the other side is a classmate, except in the ultimatum game. */
+function quizSelf(gameType, c, table) {
+  const who = (q, one) => Q(q, one ? 'A computer player' : 'Computer players', ['Classmates I know', 'Classmates whose names are hidden', one ? 'My instructor' : 'Students from another class']);
+  if (gameType === 'pd_live') {
+    const pts = [c.payoff_R, c.payoff_T, c.payoff_P, c.payoff_S];
+    return [
+      Q('Look at the table. You cooperate and your partner defects. How many points do you get?', c.payoff_S, uniq(c.payoff_S, [...pts, c.payoff_S + 2])),
+      Q('Look at the table. You both defect. How many points do you each get?', c.payoff_P, uniq(c.payoff_P, [...pts, c.payoff_P + 1])),
+      who('Who do you play with?', c.matches === 1),
+      Q('How long does a match with one partner last?', c.min_rounds === c.max_rounds ? `Exactly ${c.max_rounds} rounds` : `Between ${c.min_rounds} and ${c.max_rounds} rounds, and I am not told when it ends`,
+        [c.min_rounds === c.max_rounds ? `Between ${c.min_rounds} and ${c.max_rounds + 5} rounds` : `Exactly ${c.max_rounds} rounds`, 'Until someone defects', 'I choose when to stop'])];
+  }
+  if (gameType === 'public_goods') {
+    const t = table.data, r = t.rows[Math.floor(t.rows.length / 2)], k = Math.min(1, t.others.length - 1);
+    return [
+      Q(`Look at the table. You put in ${r.mine} tokens and the others put in ${t.others[k]} each. What do you earn?`, num2(r.earn[k]), uniq(num2(r.earn[k]), [...t.rows.map((x) => num2(x.earn[k])).reverse(), ...r.earn.map(num2)])),
+      Q('A token you put in the pot earns tokens for whom?', 'Everyone in the group, including me', ['Only me', 'Only the others', 'Only the players who put tokens in']),
+      who('Who else is in your group?', c.group_size === 2),
+      ...(c.rounds_punish > 0 ? [Q('You give another player 2 deduction points. What happens?', `I lose ${num2(2 * c.punish_cost)} and that player loses ${num2(2 * c.punish_impact)}`,
+        [`I lose nothing and that player loses ${num2(2 * c.punish_impact)}`, `We both lose ${num2(2 * c.punish_cost)}`, `I gain ${num2(2 * c.punish_impact)}`])] : [])];
+  }
+  if (gameType === 'ultimatum') {
+    const low = Math.max(0, Math.round(c.pie * 0.3)), mid = Math.min(c.pie, low + 1);
+    const when = Q('When do you find out what happened?', 'After the due date, when classmates are matched at random', ['Right after I submit', 'When my instructor tells me', 'Never']);
+    if (c.variant === 'dictator') return [Q(`You give $${low} of $${c.pie}. What do you keep?`, `$${c.pie - low}`, uniq(`$${c.pie - low}`, [`$${low}`, `$${c.pie}`, '$0'])),
+      Q('Can the other person turn down what you give?', 'No, they get whatever I give', ['Yes, and then both get nothing', 'Yes, and then they get half', 'Only if I give $0']), when];
+    return [
+      Q(`You offer $${low}. The smallest offer your classmate accepts is $${mid}. What do you both get from this split?`, 'Both get $0', [`I get $${c.pie - low}, they get $${low}`, `I get $${c.pie - mid}, they get $${mid}`, `I get $${c.pie}, they get $0`]),
+      Q(`You offer $${mid}. The smallest offer your classmate accepts is $${low}. What do you both get from this split?`, `I get $${c.pie - mid}, they get $${mid}`, [`I get $${c.pie - low}, they get $${low}`, 'Both get $0', `I get $${mid}, they get $${c.pie - mid}`].filter((x) => x !== `I get $${c.pie - mid}, they get $${mid}`)),
+      when];
+  }
+  const who2 = who('Who else is in your group?', c.group_size === 2);
+  if (c.variant === 'simple') return [...quizFor('commons', { ...c, pace: 'live', chat: 'off' }), who2];
+  const t = table.data, r = t[Math.min(2, t.length - 1)];
+  return [
+    Q(`Look at the table. If everyone catches ${r.each}, how many fish are in the lake next season?`, r.next, uniq(r.next, [...t.map((x) => x.next).reverse(), r.left, r.caught, r.next + 5])),
+    Q('What happens if the lake is emptied?', 'The fishing game ends: there is nothing left to catch', ['It refills to full next season', 'It refills halfway', 'I get the fish anyway']),
+    who2,
+    Q('How long does a fishing game last?', c.min_seasons === c.max_seasons ? `${c.max_seasons} seasons, unless the lake is emptied` : `Between ${c.min_seasons} and ${c.max_seasons} seasons, and I am not told when it ends`,
+      ['Until the lake is half empty', 'Until I stop', 'One season'])];
+}
+
 export function quizFor(gameType, cfg) {
   const c = normalizeConfig(gameType, cfg);
+  if (c.pace === 'self' && (PARTNER_GAMES.includes(gameType) || gameType === 'ultimatum')) return quizSelf(gameType, c, quizTable(gameType, cfg));
   const shown = quizTable(gameType, cfg), table = shown?.data;
   const sitOut = c.fixed_cost * (1 - c.avoidable_share);
   const others = (key, i) => uniq(table[i][key], table.map((r) => r[key]));

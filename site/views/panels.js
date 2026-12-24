@@ -436,7 +436,7 @@ function contributeForm(g, c) {
     <p class="small muted">${a.matching === 'strangers' ? 'Your group is reshuffled every round.' : 'Your group stays the same all game.'}
     ${a.punishment_round ? ' This round, after contributing, you will see what each groupmate put in and can assign deduction points.' : ''}</p>`;
 }
-on('pg-slide', (el) => setUi('pg', { contribution: Number(el.value) }));
+on('pg-slide', (el) => setUi('pg', { contribution: Number(el.value), typed: el.value !== '' }));
 on('submit-contribution', async (form) => { await submit({ contribution: Number(form.contribution.value) }); });
 
 function punishForm(g, c) {

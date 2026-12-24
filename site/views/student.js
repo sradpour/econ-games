@@ -1,6 +1,6 @@
 import { html, raw, store, setState, setUi, on, toast, rerender } from '../lib/dom.js';
 import { rpc, signInWithGoogle, devSignIn, DEV } from '../lib/api.js';
-import { GAME_LABELS } from '../lib/games.js';
+import { gameLabel } from '../lib/games.js';
 import { refreshMe, go } from '../app.js';
 import { scene } from './scenes.js';
 import { dueText } from '../lib/due.js';
@@ -99,7 +99,7 @@ export function renderHome() {
         html`<ul class="game-list">${sessions[c.id].map((s) => html`<li data-key="${s.id}">
           <a class="game-row ${s.status} gt-${s.game_type}" href="#/play/${s.id}">
             <span class="g-title">${s.title}</span>
-            <span class="g-type">${GAME_LABELS[s.game_type]}${(s.self_paced || s.closes_at) && s.status !== 'finished' ? html` · <span class="g-due">${s.closes_at ? dueText(s.closes_at) : 'Open any time'}</span>` : ''}${tracked(s) ? html` · <strong class="g-mine">${myStatus(s)}</strong>` : ''}</span>
+            <span class="g-type">${gameLabel(s.game_type, s.self_paced)}${(s.self_paced || s.closes_at) && s.status !== 'finished' ? html` · <span class="g-due">${s.closes_at ? dueText(s.closes_at) : 'Open any time'}</span>` : ''}${tracked(s) ? html` · <strong class="g-mine">${myStatus(s)}</strong>` : ''}</span>
             ${s.self_paced && ['running', 'paused'].includes(s.status) ? html`<span class="chip ${s.open_for_me ? 'st-lobby' : 'st-finished'}">${s.open_for_me ? 'Open' : 'Closed'}</span>` : statusChip(s.status)}
           </a></li>`)}</ul>`}
     </section>`)}

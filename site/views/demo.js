@@ -1,8 +1,8 @@
 // Demo page: pick a game and play it alone against simulated players. No sign-in, nothing saved.
 import { html, store, setUi, on, rerender, toast } from '../lib/dom.js';
-import { GAME_LABELS, GAME_INFO, MARKETS, STORIES, COST_STORIES, SUGGESTED_QUESTIONS, normalizeConfig } from '../lib/games.js';
+import { GAME_LABELS, gameLabel, GAME_INFO, MARKETS, STORIES, COST_STORIES, SUGGESTED_QUESTIONS, normalizeConfig } from '../lib/games.js';
 import { startDemo, startSoloDemo } from '../lib/demo.js';
-import { SOLO_GAMES } from '../lib/engine.js';
+import { SOLO_GAMES, ASSIGNMENT_DEFAULTS } from '../lib/engine.js';
 import { HOUSE, testStrategy, runTournament, computerName } from '../lib/pd.js';
 import { translateStrategy } from '../lib/api.js';
 import { renderPlay } from './play.js';
@@ -20,10 +20,12 @@ export function enterDemo(type, assignment = false) {
   if (type === 'pd_tournament') { store.ui.tdemo = store.ui.tdemo || {}; rerender(); return; }
   if (!store.game?.demo || store.game.session.game_type !== type) startDemo(type, demoOptions(type));
 }
+// Shorter than a real assignment, so the demo shows every part in a few minutes
+const SHORT = { pd_live: { matches: 3, min_rounds: 4, max_rounds: 6 }, public_goods: { rounds_no_punish: 3, rounds_punish: 3 }, commons: { matches: 2, min_seasons: 4, max_seasons: 6 } };
 function startTrial(type) {
-  if (!SOLO_GAMES.includes(type)) { go('#/demo'); return; }
+  if (!SOLO_GAMES.includes(type) && type !== 'ultimatum') { go('#/demo'); return; }
   const [reflection_q1, reflection_q2] = SUGGESTED_QUESTIONS[type];
-  startSoloDemo(type, { rounds: 5, attempts: 'set', attempts_n: 2, reflect: true, reflection_q1, reflection_q2, ...demoOptions(type) });
+  startSoloDemo(type, { rounds: 5, attempts: 'set', attempts_n: 2, ...ASSIGNMENT_DEFAULTS[type], ...SHORT[type], reflect: true, reflection_q1, reflection_q2, ...demoOptions(type) });
 }
 on('trial-restart', () => {
   const s = store.game.session;
@@ -57,13 +59,17 @@ export function renderDemo(route) {
       <div class="type-grid">${['costs', ...MARKETS].map(card)}</div>
     </section>
     <section class="card"><h2>Assignments</h2>
-      <p>The same games as a student plays them for a grade: alone, with no timer, one round at a time. This demo has 5 rounds and 2 attempts.</p>
-      <div class="row wrap">${SOLO_GAMES.map((t) => html`<a class="button" href="#/demo/${t}/assignment">${GAME_LABELS[t]} assignment</a>`)}</div></section>
+      <p>The same games as a student plays them for a grade: alone, with no timer, one round at a time. These demos are shorter than a real assignment.</p>
+      <h3 class="h4">Market games</h3>
+      <div class="row wrap">${SOLO_GAMES.filter((t) => MARKETS.includes(t)).map(trialLink)}</div>
+      <h3 class="h4">Games of strategy</h3>
+      <div class="row wrap">${['pd_live', 'public_goods', 'commons', 'ultimatum'].map(trialLink)}</div></section>
     <h2 class="group-h">Games of strategy</h2>
     <div class="type-grid">${STRATEGY_GAMES.map(card)}</div>
   </main>`;
 }
 
+const trialLink = (t) => html`<a class="button" href="#/demo/${t}/assignment">${gameLabel(t, true)} assignment</a>`;
 function card(t) {
   const story = store.ui.demoOpts?.story || 'bakery';
   return html`<a class="type-card gt-${t}" href="#/demo/${t}">${scene(t, normalizeConfig(t, MARKETS.includes(t) ? STORIES[story] : t === 'costs' ? COST_STORIES[story] : {}), 'card-scene')}<strong>${GAME_LABELS[t]}</strong><span>${GAME_INFO[t].short}</span><span class="play-demo">Play demo</span></a>`;

@@ -2,8 +2,9 @@
 // The server plays the rounds; this file only shows what it sends back.
 import { html, store, setState, on, announce, money, num } from '../lib/dom.js';
 import { playAssignment } from '../lib/api.js';
-import { GAME_LABELS, GAME_INFO, roundTable, brandTable, equationNote, customersAt, rivalsAverage } from '../lib/games.js';
-import { attemptLimit, reflectionQuestions } from '../lib/engine.js';
+import { gameLabel, GAME_INFO, roundTable, brandTable, equationNote, customersAt, rivalsAverage } from '../lib/games.js';
+import { attemptLimit, reflectionQuestions, isOffer } from '../lib/engine.js';
+import { hasPartners } from '../lib/partners.js';
 import { hasRivals, rivalCount, roundConfig } from '../lib/rivals.js';
 import { reflectionReminder, classAverageLine, questionsLeft } from './reflection.js';
 import { explainBest, soloConfig, withCosts } from '../lib/solo.js';
@@ -12,16 +13,21 @@ import { soloDemoAct } from '../lib/demo.js';
 import { decisionPanel, lastResult, spokenResult } from './panels.js';
 import { copyButton } from '../lib/tables.js';
 import { scene } from './scenes.js';
+import { PARTNER_FACTS, partnerMinutes, partnerWhere, partnerRound, partnerSpoken, partnerReview, partnerRounds, earned } from './partners.js';
 import { focusHeading } from '../app.js';
 
 const activeOf = (g) => g.solo?.attempts.find((a) => a.status === 'active');
 export const roundName = (n, c) => (n === 0 ? 'practice round' : `round ${n} of ${c.rounds}`);
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+/** Where an attempt is now: "round 3 of 8", or "partner 2 of 5, round 3" */
+const whereNow = (t, c, a) => (hasPartners(t) ? partnerWhere(t, c, a.info) : roundName(a.round_no, c));
 /** "Monopoly, round 3 of 8" for the page title */
 export function soloTitle(g, c) {
   const a = activeOf(g);
-  return a ? `${g.session.title}, ${roundName(a.round_no, c)}` : g.session.title;
+  return a ? `${g.session.title}, ${whereNow(g.session.game_type, c, a)}` : g.session.title;
 }
+/** The game's name above the title, unless the title already says it. */
+const kickerFor = (s) => { const label = gameLabel(s.game_type, true); return s.title.startsWith(label) ? '' : html`<p class="kicker">${label}</p>`; };
 
 // ---------------------------------------------------------------------------
 // What to know before starting (every kind of assignment)
@@ -30,7 +36,7 @@ export function assignmentFacts(g, c) {
   const t = g.session.game_type;
   const limit = g.session.attempt_limit !== undefined ? g.session.attempt_limit : attemptLimit(c);
   const solo = !!g.solo;
-  const many = c.product_plural;
+  const many = c.product_plural, partners = hasPartners(t), offer = isOffer(t, c);
   const questions = reflectionQuestions(c).length;
   const goal = {
     monopoly: `Earn as much profit as you can over ${c.rounds} rounds. You are the only seller. What buyers want changes every round.`,
@@ -39,8 +45,12 @@ export function assignmentFacts(g, c) {
     monopolistic: `Earn as much profit as you can over ${c.rounds} rounds. You compete with ${rivalCount('monopolistic')} computer players on price and on brand. The number of buyers changes every round.`,
     costs: 'Work out how much a firm should make at each price.',
     pd_tournament: 'Write a strategy that earns as many points as it can against the other strategies.',
-  }[t];
-  const graded = t === 'costs' ? 'At each price, by how close your profit is to the best possible. Your score is the average, from 0 to 100.'
+    ultimatum: `Decide how to split $${c.pie} with a classmate${c.variant === 'dictator' ? '' : ', and which offers you would accept'}.`,
+  }[t] || PARTNER_FACTS[t](c);
+  const answers = questions ? ' Your instructor also gives points for your written answers.' : '';
+  const graded = partners ? `For finishing. Playing to the end earns 100. If you stop early, you earn the share of the game you played. What you earn in the game does not change your grade, because it depends on the partners you get.${answers}`
+    : offer ? `For taking part. Submitting your answer earns 100. What you earn in the game does not change your grade.${answers}`
+    : t === 'costs' ? 'At each price, by how close your profit is to the best possible. Your score is the average, from 0 to 100.'
     : t === 'pd_tournament' ? (c.grade_by === 'completion'
       ? `You get 100 for submitting a strategy that runs.${c.rank_bonus > 0 ? ` The best strategies earn up to ${c.rank_bonus} bonus points.` : ''} A draft that you never submit earns 0.`
       : 'By the points your strategy earns in the tournament.')
@@ -49,18 +59,21 @@ export function assignmentFacts(g, c) {
     : t === 'monopolistic' ? 'Your total profit is compared with the total from a strong plan played against the same rivals. Matching or beating it earns 100. Staying closed all game earns 0. Rounds you do not play earn 0.'
     : t === 'oligopoly' ? 'Each round is scored from 0 to 100 by how close your profit is to the best possible against what your rivals did that round. Your score is the average. Rounds you do not play earn 0.'
     : 'Each round is scored from 0 to 100 by how close your profit is to the best possible. Your score is the average. Rounds you do not play earn 0.';
-  const time = solo ? `About ${5 + (t === 'monopolistic' ? 3 : 2) * c.rounds} minutes. There is no time limit, and you can take breaks.` : t === 'costs' ? 'About 45 minutes. There is no time limit, and you can take breaks.' : 'About 30 minutes. There is no time limit, and you can take breaks.';
+  const time = offer ? 'About 5 minutes. There is no time limit.' : partners ? `About ${partnerMinutes(t, c)} minutes. There is no time limit, and you can take breaks.` : solo ? `About ${5 + (t === 'monopolistic' ? 3 : 2) * c.rounds} minutes. There is no time limit, and you can take breaks.` : t === 'costs' ? 'About 45 minutes. There is no time limit, and you can take breaks.' : 'About 30 minutes. There is no time limit, and you can take breaks.';
   const rows = [
     ['Goal', goal],
     ['How it is graded', graded],
     ['Time', time],
-    ...(t === 'pd_tournament' ? [] : [['Attempts', limit === null ? 'As many as you like. Your best score counts.' : limit === 1 ? 'One.' : `Up to ${limit}. Your best score counts.`]]),
-    ...(solo ? [[c.scenarios > 1 ? 'Your numbers' : 'Answers', `${c.scenarios > 1 ? `Most classmates have different numbers from yours. ${newNumbers(g, c)} ` : ''}You see the best answers after each attempt.`]] : []),
+    ...(offer ? [['Partners', 'Classmates, matched at random after the due date. There are no computer players.'], ['Result', 'You see it on this page after the due date.']] : []),
+    ...(partners ? [['Your partners', 'Computer players, not classmates.']] : []),
+    ...(t === 'pd_tournament' ? [] : offer ? [['Changes', 'You can change your answer until the due date.']] : partners ? [['Attempts', limit === 1 ? 'One.' : `${limit === null ? 'As many as you like' : `Up to ${limit}`}. Finishing one is enough for the grade.`],
+      ['Partners', `${c.scenarios > 1 ? 'Each attempt has new partners. ' : ''}You see how they were programmed after each attempt.`]] : [['Attempts', limit === null ? 'As many as you like. Your best score counts.' : limit === 1 ? 'One.' : `Up to ${limit}. Your best score counts.`]]),
+    ...(solo && !partners ? [[c.scenarios > 1 ? 'Your numbers' : 'Answers', `${c.scenarios > 1 ? `Most classmates have different numbers from yours. ${newNumbers(g, c)} ` : ''}You see the best answers after each attempt.`]] : []),
     ...(solo && hasRivals(t) ? [['Your rivals', 'Computer players, not classmates.']] : []),
     ...(solo && c.practice ? [['Practice', 'You start with one practice round. It is not scored.']] : []),
     ...(questions ? [['After the game', `Your instructor asks ${questions === 1 ? 'one question' : `${['', '', 'two', 'three'][questions]} questions`} to answer in writing.`]] : []),
     ['Due', g.session.closes_at ? `${fmtDue(g.session.closes_at)}${g.session.extended ? ' (your extension)' : ''}` : 'No due date.'],
-    ['Saving', solo ? 'Your work is saved after each round. You can leave and come back on any device.' : 'Your work is saved as you go. You can leave and come back on any device.'],
+    ['Saving', offer ? 'Your answer is saved when you submit it.' : partners ? 'Your work is saved after each decision. You can leave and come back on any device.' : solo ? 'Your work is saved after each round. You can leave and come back on any device.' : 'Your work is saved as you go. You can leave and come back on any device.'],
   ];
   return html`<dl class="facts">${rows.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>`;
 }
@@ -85,7 +98,7 @@ export function renderSolo(g, c) {
   if (a) return playing(g, c, a);
   const sl = g.solo;
   const done = sl.attempts;
-  const kicker = g.session.title.startsWith(GAME_LABELS[g.session.game_type]) ? '' : html`<p class="kicker">${GAME_LABELS[g.session.game_type]}</p>`;
+  const kicker = kickerFor(g.session), partners = hasPartners(g.session.game_type);
   const next = sl.used + 1;
   const startBtn = sl.can_start ? html`<div class="row wrap start-row"><button type="button" class="primary big" data-action="solo-start">${done.length === 0 && next === 1
     ? (c.practice ? 'Start with the practice round' : 'Start round 1') : `Start attempt ${next}${sl.limit !== null ? ` of ${sl.limit}` : ''}`}</button></div>` : '';
@@ -99,9 +112,10 @@ export function renderSolo(g, c) {
   return html`${kicker}<h1>${g.session.title}: ${last.status === 'submitted' ? 'finished' : 'closed'}</h1>
     <div class="final-score"><div><p class="muted">${done.length > 1 ? 'Your best score' : 'Your score'}</p>
       <p class="score">${num(best.score, 1)}%</p>
-      <p class="small">Total profit: <strong>${money(best.profit, 2)}</strong>${best.status === 'incomplete' ? html` · <strong>Incomplete</strong>: you played ${best.played} of ${c.rounds} rounds before the due date. The rest earned 0.` : ''}</p>${classAverageLine(g)}</div></div>
+      ${partners ? partnerTotals(g, best) : html`<p class="small">Total profit: <strong>${money(best.profit, 2)}</strong>${best.status === 'incomplete' ? html` · <strong>Incomplete</strong>: you played ${best.played} of ${c.rounds} rounds before the due date. The rest earned 0.` : ''}</p>`}${classAverageLine(g)}</div></div>
     ${reflectionReminder(g)}
-    ${sl.can_start ? html`<p>${sl.limit === null ? 'You can try again as often as you like.' : `You have ${sl.limit - sl.used} more ${sl.limit - sl.used === 1 ? 'attempt' : 'attempts'}.`} Your best score counts. ${newNumbers(g, c)}</p>${startBtn}`
+    ${sl.can_start && partners ? html`<p>${last.status === 'submitted' ? `You are finished. ${sl.limit === null ? 'You can play again as often as you like' : `You can play ${sl.limit - sl.used === 1 ? 'once more' : `${sl.limit - sl.used} more times`}`} if you want to try another way of playing${c.scenarios > 1 ? ', with new partners' : ''}. It cannot lower your score.` : ''}</p>${startBtn}`
+      : sl.can_start ? html`<p>${sl.limit === null ? 'You can try again as often as you like.' : `You have ${sl.limit - sl.used} more ${sl.limit - sl.used === 1 ? 'attempt' : 'attempts'}.`} Your best score counts. ${newNumbers(g, c)}</p>${startBtn}`
       : sl.open ? html`<p>You have used ${sl.limit === 1 ? 'your attempt' : `all ${sl.limit} attempts`}. This assignment is submitted.${questionsLeft(g) ? '' : ' There is nothing else to do.'}</p>` : html`<p>This assignment is closed.</p>`}
     ${done.slice().reverse().map((x) => review(g, c, x, done.length > 1, x === last))}`;
 }
@@ -109,6 +123,7 @@ export function renderSolo(g, c) {
 function playing(g, c, a) {
   const s = g.session;
   const n = a.round_no;
+  if (hasPartners(s.game_type)) return playingWithPartners(g, c, a);
   // The market screens of the live game, given this attempt's round.
   const info = a.info;
   const c0 = attemptConfig(g, c, info);
@@ -120,7 +135,7 @@ function playing(g, c, a) {
     session: { ...s, status: 'running', stage: 'decide', round_no: n }, me: { ...g.me, required: true, is_captain: true, decision: null },
     ...(rivals ? { predict: (price, b = 0) => customersAt(t, c0, info, price, b) } : {}) };
   const moved = store.ui.soloMoved;
-  return html`${s.title.startsWith(GAME_LABELS[s.game_type]) ? '' : html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>`}
+  return html`${kickerFor(s)}
     <h1>${s.title}: ${roundName(n, c)}</h1>
     <p class="solo-progress">${n === 0 ? 'This round is for practice. It is not scored.' : html`Attempt ${a.attempt_no}. Profit so far: <strong>${money(a.profit, 2)}</strong>.`} There is no time limit. Your work is saved after each round.</p>
     ${n === 0 ? '' : html`<progress class="rounds" max="${c.rounds}" value="${n - 1}" aria-label="Scored rounds played">${n - 1} of ${c.rounds}</progress>`}
@@ -136,6 +151,24 @@ function playing(g, c, a) {
       <div class="col-side">${results.length ? html`${lastResult(g1, c1)}${roundsSoFar(g, c, a)}` : ''}</div>
     </div>
     <details class="rules-drawer"><summary>Rules and grading</summary>${rules(g, c0)}${assignmentFacts(g, c)}</details>`;
+}
+
+// Strategy games: the same page around a different decision
+function playingWithPartners(g, c, a) {
+  const s = g.session, t = s.game_type, info = a.info, moved = store.ui.soloMoved;
+  // How far along: matches finished where the length is hidden, rounds finished otherwise
+  const [at, of, what] = info.matches && t !== 'public_goods' ? [info.match - 1, info.matches, t === 'pd_live' ? 'Partners finished' : 'Fishing games finished'] : [info.round_no - 1, t === 'public_goods' ? partnerRounds(c) : c.rounds, 'Rounds finished'];
+  return html`${kickerFor(s)}
+    <h1>${s.title}: ${partnerWhere(t, c, info)}</h1>
+    <p class="solo-progress">${info.practice ? 'This is for practice. It does not count.' : html`Attempt ${a.attempt_no}. You have earned <strong>${earned(t, a.profit)}</strong> so far.`} There is no time limit. Your work is saved after each decision.</p>
+    ${info.practice || of < 2 ? '' : html`<progress class="rounds" max="${of}" value="${at}" aria-label="${what}">${at} of ${of}</progress>`}
+    ${moved ? html`<p class="note">${moved}</p>` : ''}
+    ${partnerRound(g, c, a)}
+    <details class="rules-drawer"><summary>Rules and grading</summary>${rules(g, c)}${assignmentFacts(g, c)}</details>`;
+}
+function partnerTotals(g, a) {
+  const t = g.session.game_type, unit = { pd_live: 'round', public_goods: 'round', commons: g.session.config.variant === 'simple' ? 'round' : 'season' }[t];
+  return html`<p class="small">You earned <strong>${earned(t, a.profit)}</strong> over ${a.played} ${a.played === 1 ? unit : `${unit}s`}${a.played ? `, or ${earned(t, Math.round((100 * a.profit) / a.played) / 100)} a ${unit}` : ''}. What you earn does not change your grade.${a.status === 'incomplete' ? html` <strong>Incomplete</strong>: the due date came before the end of the game.` : ''}</p>`;
 }
 
 // This round as a table: what each number of units would bring in and cost.
@@ -200,6 +233,10 @@ function roundsSoFar(g, c, a) {
 
 // After an attempt: each choice beside the best one, what to change, and why the best choice is best.
 export function review(g, c, a, numbered = false, open = true) {
+  if (hasPartners(g.session.game_type)) {
+    if (!a.rounds.length) return '';
+    return html`<details class="card partner-review" data-key="rev-${a.id}" ${open ? 'open' : ''}><summary>${numbered ? `Attempt ${a.attempt_no}: ${earned(g.session.game_type, a.profit)}${a.status === 'incomplete' ? ', incomplete' : ''}` : 'Look back at the game'}</summary>${partnerReview(g, c, a)}</details>`;
+  }
   const t = g.session.game_type, ctx = CONTEXT[t], brand = t === 'monopolistic';
   if (!a.rounds.length) return '';
   const amount = (q, price) => (t === 'oligopoly' ? money(price, 2) : `${num(q)} at ${money(price, 2)}`);
@@ -248,7 +285,7 @@ const act = (body) => (store.game.trial ? soloDemoAct(body) : playAssignment({ s
 
 function show(solo, message) {
   store.ui.soloActAt = Date.now();
-  store.ui.preview = null;
+  store.ui.preview = null; store.ui.pg = null;
   const { reflection } = store.game; // the questions open as soon as one attempt is finished
   const ready = solo.attempts.some((a) => a.status === 'submitted');
   setState({ game: { ...store.game, solo, ...(reflection ? { reflection: { ...reflection, ready } } : {}) } });
@@ -261,8 +298,10 @@ on('solo-start', async () => {
   show(solo);
 });
 export async function submitSolo(decision) {
-  const g = store.game;
+  const g = store.game, t = g.session.game_type, partners = hasPartners(t);
   const a = activeOf(g);
+  // The buttons of the next round appear where this round's were: the second half of a double-click must not press them.
+  if (partners && Date.now() - (store.ui.soloActAt || 0) < 400) return;
   const played = a.round_no;
   const r = await act({ action: 'decide', attempt_id: a.id, round_no: played, decision });
   const now = r.solo.attempts.find((x) => x.id === a.id);
@@ -273,6 +312,7 @@ export async function submitSolo(decision) {
   }
   store.ui.soloMoved = null;
   const done = now?.rounds[now.rounds.length - 1];
-  const next = now?.status === 'active' ? `${cap(roundName(now.round_no, g.session.config).replace(/ of .*/, ''))} is open.` : 'The assignment is finished and submitted.';
-  show(r.solo, `${played === 0 ? 'Practice round' : `Round ${played}`} result: ${spokenResult(g.session.game_type, done?.result || {})} ${next}`);
+  const c = g.session.config;
+  const next = now?.status !== 'active' ? 'The assignment is finished and submitted.' : partners ? `Now: ${partnerWhere(t, c, now.info)}.` : `${cap(roundName(now.round_no, c).replace(/ of .*/, ''))} is open.`;
+  show(r.solo, partners ? `${partnerSpoken(t, c, done.result)} ${next}` : `${played === 0 ? 'Practice round' : `Round ${played}`} result: ${spokenResult(t, done?.result || {})} ${next}`);
 }
