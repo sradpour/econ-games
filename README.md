@@ -25,7 +25,7 @@ Free, self-hosted classroom games for teaching introductory microeconomics.
 
 ## Assignment mode (online, any time before a due date)
 
-Six games can run as an **assignment** instead of live in class: monopoly, perfect competition, oligopoly, monopolistic competition, the costs game and the strategy tournament. Choose it under "How it runs" when you create the game. Live play is unchanged and stays the default.
+Every game can run as an **assignment** instead of live in class: the four market games, the costs game, the strategy tournament, and the strategy games (repeated prisoner's dilemma, public goods, commons, ultimatum/dictator). Choose it under "How it runs" when you create the game. Live play is unchanged and stays the default.
 
 An assignment opens as soon as you create it. Each student works alone, at their own pace, with no timer, and can leave and come back on any device.
 
@@ -35,14 +35,17 @@ An assignment opens as soon as you create it. Each student works alone, at their
 | Due date | Any time, or none | On, one week ahead, 11:59 PM (assignments); off (live tournaments) |
 | Attempts | One, a set number, or unlimited; the best score counts | A set number: 3 (costs game: unlimited) |
 | Rounds (the four market games) | 3 to 30 scored rounds | 8 |
-| Different scenarios | 1 to 50; 1 = the same numbers for everyone | 20 |
+| Different scenarios (strategy games: different sets of partners) | 1 to 50; 1 = the same for everyone | 20 |
 | Costs differ between scenarios by up to | 0 to 50% | 20% |
 | Practice round first, not scored | On or off; it comes before the first attempt only | On |
-| Grade by | Performance or completion | Performance (tournament: completion) |
+| Grade by | Performance or completion | Performance (tournament: completion). Strategy games are always graded by completion |
 | Demand changes between rounds (monopoly) | Intercept and slope, up to ± a percentage | ±25% and ±20% |
 | Buyers and price sensitivity change between rounds (oligopoly, monopolistic competition) | Up to ± a percentage each | ±25% and ±25% |
 | Brand effect on appeal and on price sensitivity (monopolistic competition) | Any | 0.3 and 0.2 (live games: 0.6 and 0.5) |
-| Questions after the game | One to three, with an optional minimum number of words | Off |
+| Questions after the game | One to three, with an optional minimum number of words | Off (strategy games: on, with two suggested questions) |
+| Computer partners (prisoner's dilemma) | 1 to 10, one match with each | 5, with 6 to 12 rounds each (live games: 3 matches of 10 to 20) |
+| Rounds without and with punishment (public goods) | 0 to 20 each | 6 and 6 (live games: 10 and 10) |
+| Fishing games and seasons (commons) | 1 to 5 games, up to 20 seasons | 2 games of 6 to 10 seasons |
 | Bonus points for first place (tournament) | 0 to 100, in its own column | 0 |
 | 8 computer strategies (tournament) | On or off | On for assignments |
 
@@ -52,6 +55,7 @@ An assignment opens as soon as you create it. Each student works alone, at their
 - *Oligopoly:* the average of the round scores. A round scores 100 for the best profit available against what the rivals did that round, and 0 for the profit from sitting out.
 - *Monopolistic competition:* branding pays off in later rounds, so the whole game is compared with a reference plan, played against the same rivals: spend the same on branding each round, stop some rounds before the end, and set the price and output that would be best if rivals kept last round's prices. The best such plan scores 100 and sitting out all game scores 0. Scores are capped at 100.
 - *Completion:* the share of scored rounds played (tournament: 100 for a submitted strategy that runs).
+- *Strategy games:* finishing earns 100, whatever the student earned in the game, because that depends partly on the partners they got. Stopping early earns the share of the game that was played. In the ultimatum and dictator games, submitting an answer earns 100. Points for the written answers are yours to give, in their own column.
 - Rounds not played earn 0. A student with no finished attempt at the due time gets the unfinished one as it stands, marked "incomplete".
 - In grade files, blank means never started and 0 means started but earned nothing.
 
@@ -60,6 +64,13 @@ An assignment opens as soon as you create it. Each student works alone, at their
 **Tables, not formulas.** Each round opens with a table to decide from: what each quantity or price would bring in and cost. The equation behind it is a footnote. In hard mode the table leaves out costs.
 
 **Computer rivals.** Oligopoly has 5 and monopolistic competition has 9, always labeled as computer players. They are the same ones as in the demos, share the student's costs, and choose at the same time as the student. Students see last round's prices (and brand strength), never what a rival will do next. The number of buyers and how much they care about price change every round, so one good price cannot simply be repeated. Simulated students score, on average: table readers 95 to 98, "match the rivals" 91 in oligopoly and 53 in monopolistic competition, careless ones 10 to 40.
+
+**Strategy games with computer partners.** Students are always told that their partners are computer players. What the partners will do, how they are programmed and how long a match lasts never leave the server during an attempt; the look back afterwards shows all of it.
+- *Repeated prisoner's dilemma:* one match with each partner. Everybody meets one that copies them (Tit for Tat) and one that always defects; the others are drawn from Tit for Two Tats, Grim Trigger, Win-Stay Lose-Shift, always cooperate and random. Afterwards students see each partner's rule, and what always cooperating, always defecting or copying would have earned with the same partners.
+- *Public goods:* a group with a free rider and followers, one of whom punishes low contributors. Part 1 has no deductions and Part 2 has them; the look back compares the two. In simulations, giving nothing earns more than giving everything in Part 1 (24 against 17 tokens a round), and less in Part 2 (21 against 26).
+- *Tragedy of the commons:* careful, greedy and copycat fishers, or the simple extract-or-wait version. There is no chat in assignments, because scripted replies could confuse students.
+
+**Ultimatum and dictator assignments** have no computer players. Each student submits one offer and (ultimatum) the smallest offer they would accept, and can change both until the due date. When the assignment closes, everyone is matched at random in a circle, so each student makes one offer and receives one, whatever the class size. Students see their two results without names, and what the class chose when 5 or more took part; you see who was matched with whom. A student with an extension is matched when their time is up, and nobody else's result changes.
 
 **After an attempt.** Students see each choice beside the best one, with the reason. Oligopoly also shows the Nash price and the price that would earn all firms the most; monopolistic competition shows the reference plan. The class average appears once the class due date has passed and the student is done, and only if at least 5 students finished. The instructor sees it any time.
 
@@ -73,7 +84,7 @@ An assignment opens as soon as you create it. Each student works alone, at their
 
 **How it stays fair.** The browser sends only decisions; the `assignment` edge function plays the round with the same engine as live games and saves it. A round can be played only once, whatever is clicked twice or open in another tab. The random seed is saved, so an attempt can be replayed if a grade is questioned; it is never sent to a browser, and neither are the best answers of an attempt that is still being played.
 
-Every game also has a **demo mode** (`#/demo`, no sign-in needed): play alone against simulated players, with no timer and nothing saved. Assignment demos: `#/demo/monopoly/assignment` and `#/demo/competitive/assignment`.
+Every game also has a **demo mode** (`#/demo`, no sign-in needed): play alone against simulated players, with no timer and nothing saved. Assignment demos: `#/demo/<game>/assignment`, for example `#/demo/monopoly/assignment` or `#/demo/pd_live/assignment`.
 
 Every game has a comprehension check, a round timer controlled from the instructor screen, a projector view, leaderboards (configurable), and CSV exports with student names, emails and IDs for grading.
 
@@ -115,7 +126,7 @@ Admins (set in `private.app_config.admin_emails`) approve other instructors. Tea
 Requires Node 22 and a local Postgres 16.
 
 ```sh
-node --test tests/engine.test.mjs tests/solo.test.mjs tests/strategies.test.mjs                  # game logic, assignment scoring
+node --test tests/engine.test.mjs tests/solo.test.mjs tests/partners.test.mjs tests/strategies.test.mjs                  # game logic, assignment scoring
 node --test --test-concurrency=1 tests/integration.test.mjs tests/assignment.integration.test.mjs  # full simulated classes against Postgres
 PORT=8787 node tools/devserver.mjs                              # local site at http://localhost:8787 (fake sign-in)
 ```
@@ -128,6 +139,7 @@ Deploy in this order: migrations, edge functions (`engine`, `assignment`), then 
 
 - `site/` – the website (no build step). `app.js` routes; `views/` holds screens; `lib/engine.js` is shared game logic; `lib/pd.js` and `worker/strategy-worker.js` run strategies in a sandbox.
 - `site/lib/rivals.js` – computer rivals in assignments: the market outlook behind the table, best answers and the reference plan (same file in `supabase/functions/_shared/`). `views/reflection.js` – questions after an assignment.
+- `site/lib/partners.js` – computer partners in the strategy game assignments (same file in `supabase/functions/_shared/`); `views/partners.js` – their pages. `lib/offers.js` and `views/offers.js` – ultimatum and dictator assignments; the matching is in the database (`private.match_offers`).
 - `site/lib/solo.js` – assignment rules: sequences, best answers, scores and hints. `lib/bots.js` – the computer players, used by demo mode. `views/solo.js` – the student's assignment pages.
 - `supabase/migrations/` – database schema, security rules and server functions.
 - `supabase/functions/engine` – round resolution; `_shared/engine.js` is the pure game engine.

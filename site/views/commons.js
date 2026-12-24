@@ -34,7 +34,7 @@ function lakeSvg(stock, cap) {
   return raw(`<svg class="lake-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${stock} of ${cap} fish"><rect class="water" x="0" y="0" width="${W}" height="${H}"/><g class="waves">${waves}</g>${fish}</svg>`);
 }
 
-function lakeBlock(a) {
+export function lakeBlock(a) {
   return html`<div class="lake tile">
     <div class="tile-band"><span>${a.matching === 'strangers' ? `Lake ${a.lake}` : 'Your lake'}</span><small>${a.matches > 1 ? `Fishing game ${a.match} of ${a.matches}, ` : ''}you are Fisher ${a.label}</small></div>
     <div class="tile-body">
@@ -44,7 +44,7 @@ function lakeBlock(a) {
   </div>`;
 }
 
-function poolBlock(a) {
+export function poolBlock(a) {
   const each = a.pool * a.multiplier / a.group_size;
   return html`<div class="pool tile">
     <div class="tile-band"><span>Your group's pool</span><small>Round ${a.round_no} of ${a.rounds}, you are Player ${a.label}</small></div>
@@ -101,7 +101,7 @@ function fisheryForm(g, c) {
       </fieldset>
     </form>${g.me.decision?.catch !== undefined ? submittedNote(g) : ''}`;
 }
-on('catch-slide', (el) => setUi('pg', { catch: Number(el.value) }));
+on('catch-slide', (el) => setUi('pg', { catch: Number(el.value), typed: el.value !== '' }));
 on('submit-catch', async (form) => submit({ catch: Number(form.catch.value) }));
 
 function simpleForm(g) {

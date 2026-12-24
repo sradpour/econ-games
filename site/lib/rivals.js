@@ -3,7 +3,7 @@
 // Pure functions: the edge function plays real attempts with them, and the site uses the same code for the table a
 // student decides from. Rivals are the live game's computer players (bots.js); the market is the live game's engine.
 import { resolveStage, makeRng, benchmarks, brandEffects, variableCost } from './engine.js';
-import { BOT_COUNT, botProfile, botDecide } from './bots.js';
+import { BOT_COUNT, botProfile, rivalMove } from './bots.js';
 
 export const RIVAL_GAMES = ['oligopoly', 'monopolistic'];
 export const hasRivals = (gameType) => RIVAL_GAMES.includes(gameType);
@@ -105,7 +105,7 @@ export function playMarket(gameType, c0, seed, plan, market, roundNo, decision) 
   const bench = { nash_quantity: plan.nash_quantity };
   const decisions = { [ME]: decision };
   plan.rivals.forEach((r, i) => {
-    decisions[id(i)] = botDecide({ type: gameType, config: c, bench, bot: { ...r.profile }, stage: 'decide', round_no: roundNo,
+    decisions[id(i)] = rivalMove({ type: gameType, config: c, bench, bot: { ...r.profile }, stage: 'decide', round_no: roundNo,
       last: market.rivals[i], lastPublic: { market_price: market.market_price } }, rng);
   });
   const teams = [{ id: ME, name: 'You' }, ...plan.rivals.map((r, i) => ({ id: id(i), name: r.name }))];

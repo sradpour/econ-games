@@ -4,9 +4,11 @@
 //
 // Round 0 is the unscored practice round; scored rounds are 1..rounds.
 // A scenario is one set of numbers for a whole attempt: the firm's costs, and a demand curve, market price or number of
-// buyers per round. Oligopoly and monopolistic competition also have computer rivals (rivals.js).
+// buyers per round. Oligopoly and monopolistic competition also have computer rivals (rivals.js). In the strategy games
+// (partners.js) a scenario is a cast of computer partners, and a "round" here is one decision.
 // The attempt's seed fixes its scenario, so an attempt can be replayed.
 import { normalizeConfig, resolveStage, makeRng, variableCost, benchmarks, SOLO_GAMES } from './engine.js';
+import { hasPartners, partnerPlan, startPartners, playPartners, partnerProblem, partnerScore } from './partners.js';
 import { hasRivals, rivalCount, drawRivals, openingMarket, publicMarket, playMarket, bestAgainst, referencePlan, outlook, roundConfig, brandAfter } from './rivals.js';
 
 const ME = 'me';
@@ -24,13 +26,13 @@ function mixSeed(...parts) {
   return Math.floor(rng() * 4294967296);
 }
 
-/** The assignment's set of scenarios: one seed each, all with different costs as far as the settings allow. */
+/** The assignment's set of scenarios: one seed each, all with different costs (or partners) as far as the settings allow. */
 export function scenarioSeeds(gameType, rawConfig, baseSeed) {
   const c = soloConfig(gameType, rawConfig);
   const seeds = [], seen = new Set();
   for (let k = 0; seeds.length < c.scenarios; k++) {
     const seed = mixSeed(baseSeed, k);
-    const key = JSON.stringify(scenarioCosts(gameType, c, seed));
+    const key = JSON.stringify(hasPartners(gameType) ? partnerPlan(gameType, c, seed) : scenarioCosts(gameType, c, seed));
     if (seen.has(key) && k < 20 * c.scenarios) continue;
     seen.add(key); seeds.push(seed);
   }
@@ -211,6 +213,7 @@ const costsOf = (c) => Object.fromEntries(COST_KEYS.map((k) => [k, c[k]]));
 /** One scenario: the costs, every round's demand curve or market price, and the best answers. Never send it to a student. */
 export function soloPlan(gameType, rawConfig, seed) {
   const base = soloConfig(gameType, rawConfig);
+  if (hasPartners(gameType)) return partnerPlan(gameType, base, seed);
   const c = soloConfig(gameType, { ...base, ...scenarioCosts(gameType, base, seed) });
   if (hasRivals(gameType)) return rivalPlan(gameType, c, seed);
   return { costs: costsOf(c), ...(gameType === 'monopoly' ? drawMonopoly(c, seed) : drawCompetitive(c, seed)) };
@@ -227,6 +230,7 @@ function rivalPlan(gameType, c, seed) {
 export function soloProblem(gameType, rawConfig) {
   let c;
   try { c = soloConfig(gameType, rawConfig); } catch (e) { return e.message; }
+  if (hasPartners(gameType)) return null; // graded by completion, so any settings will do
   const p = costsProblem(gameType, c);
   if (p || gameType !== 'monopolistic') return p;
   // Try two whole scenarios: the reference plan must earn clearly more than staying closed.
@@ -269,6 +273,7 @@ const publicInfo = (gameType, plan, roundNo, market) => ({ round_no: roundNo, pr
 export function startSolo(gameType, rawConfig, seed, { practice = false } = {}) {
   const problem = soloProblem(gameType, rawConfig);
   if (problem) throw new Error(problem);
+  if (hasPartners(gameType)) return startPartners(gameType, soloConfig(gameType, rawConfig), seed, practice);
   const plan = soloPlan(gameType, rawConfig, seed);
   if (!(gameType !== 'monopoly' || plan.best_total > 0)) throw new Error('These settings cannot be graded. Ask your instructor to check them.');
   const rivals = hasRivals(gameType);
@@ -291,6 +296,7 @@ export function roundPoints(gameType, c, best, profit) {
 
 /** The assignment's score if it stopped now: rounds not played earn 0. */
 export function soloScore(gameType, rawConfig, state) {
+  if (hasPartners(gameType)) return partnerScore(state);
   const c = soloConfig(gameType, rawConfig);
   const played = Object.keys(state.points || {}).length;
   const profit = round2(Object.values(state.profit || {}).reduce((s, x) => s + x, 0));
@@ -306,9 +312,10 @@ export function soloScore(gameType, rawConfig, state) {
   return { score: round1(clamp(score, 0, 100)), profit, played, rounds: c.rounds };
 }
 
-/** Is this a decision we can play? Returns null, or { field, message } for the first thing to fix. */
-export function decisionProblem(gameType, rawConfig, d) {
+/** Is this a decision we can play? Returns null, or { field, message } for the first thing to fix. info = the open round. */
+export function decisionProblem(gameType, rawConfig, d, info) {
   const c = soloConfig(gameType, rawConfig);
+  if (hasPartners(gameType)) return partnerProblem(gameType, c, info?.stage, d);
   if (!d || typeof d !== 'object' || Array.isArray(d)) return { field: null, message: 'Enter your decision first.' };
   if (d.participate === false) return null;
   const isNum = (v) => v !== null && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
@@ -330,6 +337,7 @@ export function decisionProblem(gameType, rawConfig, d) {
  * on the server until the student may see it) and `result` is what the student sees right away.
  */
 export function playSolo(gameType, rawConfig, seed, state0, roundNo, decision) {
+  if (hasPartners(gameType)) return playPartners(gameType, soloConfig(gameType, rawConfig), seed, state0, roundNo, decision);
   const c = soloConfig(gameType, withCosts(rawConfig, state0.plan.costs));
   const problem = decisionProblem(gameType, rawConfig, decision);
   if (problem) throw new Error(problem.message);

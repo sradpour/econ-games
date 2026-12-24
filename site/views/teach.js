@@ -1,10 +1,11 @@
 import { html, store, setState, setUi, on, toast, rerender, plural, confirmed, fieldFail } from '../lib/dom.js';
 import { rpc } from '../lib/api.js';
-import { GAME_LABELS, GAME_INFO, SETTINGS, SUGGESTED_QUESTIONS, defaultsFor, MARKETS, STORIES, COST_STORIES, normalizeConfig } from '../lib/games.js';
-import { benchmarks, costsModel, isSelfPaced, isSolo, ASSIGNMENT_DEFAULTS, reflectionQuestions } from '../lib/engine.js';
+import { GAME_LABELS, gameLabel, gameShort, GAME_INFO, SETTINGS, SUGGESTED_QUESTIONS, defaultsFor, MARKETS, STORIES, COST_STORIES, normalizeConfig } from '../lib/games.js';
+import { benchmarks, costsModel, isSelfPaced, isSolo, ASSIGNMENT_DEFAULTS, PARTNER_GAMES, reflectionQuestions } from '../lib/engine.js';
 import { hasRivals, rivalCount } from '../lib/rivals.js';
 import { soloProblem, soloPlan, scenarioSeeds } from '../lib/solo.js';
 import { scene } from './scenes.js';
+import { partnerMinutes } from './partners.js';
 import { marginalProduct } from '../lib/engine.js';
 import { go } from '../app.js';
 import { statusChip } from './student.js';
@@ -61,7 +62,7 @@ function classCard(c) {
       <div class="code-box" title="Class code"><span class="small muted">Class code</span><strong>${c.join_code}</strong></div>
     </div>
     ${c.sessions.length ? html`<ul class="game-list">${c.sessions.slice(0, 8).map((s) => html`<li data-key="${s.id}"><a class="game-row ${s.status} gt-${s.game_type}" href="#/teach/game/${s.id}">
-      <span class="g-title">${s.title}</span><span class="g-type">${GAME_LABELS[s.game_type]} · ${plural(s.players, 'player')}${sessionNote(s)}</span>${statusChip(s.status)}</a></li>`)}</ul>
+      <span class="g-title">${s.title}</span><span class="g-type">${gameLabel(s.game_type, s.self_paced)} · ${plural(s.players, 'player')}${sessionNote(s)}</span>${statusChip(s.status)}</a></li>`)}</ul>
       ${c.sessions.length > 8 ? html`<p class="small"><a href="#/teach/class/${c.id}">All ${c.sessions.length} games</a></p>` : ''}` : html`<p class="muted">No games yet.</p>`}
     <div class="row"><a class="button primary" href="#/teach/new/${c.id}">New game</a><a class="button" href="#/teach/class/${c.id}">Class page: roster, grades, settings</a></div>
   </section>`;
@@ -108,7 +109,7 @@ export function renderClass(id) {
         <div class="row">${c.sessions.length ? html`<button data-action="class-grades" data-id="${c.id}">Download all grades (one file)</button>` : ''}<a class="button primary" href="#/teach/new/${c.id}">New game</a></div></div>
       ${c.sessions.length ? html`<p class="small muted">The grades file has one row per student and one column per game that has started. Assignments show a score out of 100. A blank cell means the student never started; 0 means they started but earned nothing.</p>` : html`<p class="muted">No games yet.</p>`}
       <ul class="game-list deletable">${c.sessions.map((s) => html`<li data-key="${s.id}"><a class="game-row ${s.status} gt-${s.game_type}" href="#/teach/game/${s.id}">
-        <span class="g-title">${s.title}</span><span class="g-type">${GAME_LABELS[s.game_type]} · ${plural(s.players, 'player')}${sessionNote(s)}</span>${statusChip(s.status)}</a>
+        <span class="g-title">${s.title}</span><span class="g-type">${gameLabel(s.game_type, s.self_paced)} · ${plural(s.players, 'player')}${sessionNote(s)}</span>${statusChip(s.status)}</a>
         <button class="link danger g-del" data-action="delete-game-row" data-id="${s.id}" data-class="${c.id}" title="Delete ${s.title}">Delete</button></li>`)}</ul></section>
     <details class="card danger-card"><summary>Delete this class</summary>
       <p>This permanently deletes <strong>${c.name}</strong>, its ${plural(c.sessions.length, 'game')} and every result in them, and removes ${plural(Math.max(0, c.members - 1), 'student')} from it. It cannot be undone.
@@ -198,13 +199,13 @@ export function renderNewGame(classId) {
   const values = ng.values;
   const selfPaced = isSelfPaced(ng.type, values);
   return html`<main id="main" tabindex="-1" class="page teach"><button class="link back" data-action="ng-back">← Choose a different game</button>
-    <h1>${GAME_LABELS[ng.type]}</h1><p class="lede">${GAME_INFO[ng.type].short}</p>
+    <h1>${gameLabel(ng.type, selfPaced)}</h1><p class="lede">${gameShort(ng.type, values)}</p>
     ${MARKETS.includes(ng.type) ? html`<div class="presets"><span class="small muted">Quick setups:</span>${Object.entries(PRESETS).map(([k, p]) =>
       html`<button class="${ng.preset === k ? 'chosen' : ''}" data-action="ng-preset" data-preset="${k}" title="${p.help || ''}">${p.label}</button>`)}
       ${ng.preset && PRESETS[ng.preset].help ? html`<p class="small muted">${PRESETS[ng.preset].help}</p>` : ''}</div>` : ''}
     <form class="card settings" data-action="create-game">
       <label>Title students will see <input name="title" required value="${values.title}" data-input="ng-field"></label>
-      ${isSolo(ng.type, values) ? soloSummary(ng.type, values) : MARKETS.includes(ng.type) ? costSummary(ng.type, values) : ''}
+      ${selfPaced && (PARTNER_GAMES.includes(ng.type) || ng.type === 'ultimatum') ? strategySummary(ng.type, values) : isSolo(ng.type, values) ? soloSummary(ng.type, values) : MARKETS.includes(ng.type) ? costSummary(ng.type, values) : ''}
       ${ng.type === 'costs' ? costsSummary(values) : ''}
       <div class="settings-grid">${SETTINGS[ng.type].filter((s) => !s.showIf || s.showIf(values)).map((s) => field(s, values[s.key]))}</div>
       ${selfPaced || ng.type === 'pd_tournament' ? dueField(ng.type, values, selfPaced) : ''}
@@ -220,6 +221,8 @@ function dueField(type, values, selfPaced) {
   const on = hasDue(values, selfPaced);
   const help = type === 'costs' ? 'At the due time it closes itself: unsubmitted saved work is scored and the answer key appears (if you chose to show it).'
     : type === 'pd_tournament' ? 'At the due time submissions close. The game page then reminds you to run the tournament.'
+    : type === 'ultimatum' ? 'At the due time it closes itself, classmates are matched at random, and everyone sees their result. Without a due date, that happens when you close it.'
+    : PARTNER_GAMES.includes(type) ? 'At the due time it closes itself. An unfinished attempt earns the share of the game that was played.'
     : 'At the due time it closes itself. Unfinished attempts are scored as they stand: rounds not played earn 0.';
   return html`<div class="due-field">
     <label class="switch wide"><input type="checkbox" name="f_has_due" ${on ? 'checked' : ''} data-change="ng-field"> <span>${type === 'pd_tournament' ? 'Close submissions on a due date' : 'Close it automatically on a due date'}</span>
@@ -250,6 +253,19 @@ function soloSummary(type, values) {
   }
   soloNote = { key, html: out };
   return out;
+}
+
+// Strategy games: who the partners are, how long it takes and how it is graded
+function strategySummary(type, values) {
+  const c = normalizeConfig(type, values);
+  const graded = html`<strong>Graded by completion:</strong> ${type === 'ultimatum' ? 'submitting an answer earns 100' : 'finishing earns 100, whatever the student earned in the game'}. You give points for the written answers yourself.`;
+  const what = {
+    pd_live: `Each student plays ${c.matches} computer ${c.matches === 1 ? 'partner' : 'partners'}, one match each. The partners play in different ways, for example copying the student's last move, never forgiving a defection, or always defecting.`,
+    public_goods: `Each student is in a group with ${c.group_size - 1} computer ${c.group_size === 2 ? 'player' : 'players'}. ${c.rounds_no_punish && c.rounds_punish ? `After round ${c.rounds_no_punish}, players can take tokens away from each other, and the look back at the end compares the two parts.` : ''}`,
+    commons: `Each student shares a ${c.variant === 'simple' ? 'pool' : 'lake'} with ${c.group_size - 1} computer ${c.group_size === 2 ? 'player' : 'players'}. There is no chat.`,
+    ultimatum: `Each student makes one offer${c.variant === 'dictator' ? '' : ' and says the smallest offer they would accept'}. There are no computer players. You see who was matched with whom; students do not.`,
+  }[type];
+  return html`<div class="note small">${what} ${type === 'ultimatum' ? '' : `Students are told that their partners are computer players, and see how they were programmed after each attempt. Playing it takes about ${partnerMinutes(type, c)} minutes.`} ${graded}</div>`;
 }
 
 function rivalSummary(type, c, p) {
@@ -308,6 +324,10 @@ on('ng-preset', (el) => {
   setUi('newGame', { preset: el.dataset.preset, values: { ...base, ...PRESETS[el.dataset.preset].patch } });
   for (const i of document.querySelectorAll('.settings input, .settings select')) i.dataset.dirty = '';
 });
+/** A start; every question can be changed. */
+function suggestQuestions(ng) {
+  if (!ng.values.reflection_q1) (SUGGESTED_QUESTIONS[ng.type] || []).forEach((q, i) => { ng.values[`reflection_q${i + 1}`] = q; });
+}
 on('ng-field', (el) => {
   const ng = store.ui.newGame;
   const v = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
@@ -316,21 +336,21 @@ on('ng-field', (el) => {
   // Switching to an assignment fills in what suits one; every value can still be changed.
   if (key === 'pace') {
     const d = defaultsFor(ng.type);
-    if (isSolo(ng.type, ng.values)) ng.values.rounds = 8;
+    if (isSolo(ng.type, ng.values) && MARKETS.includes(ng.type)) ng.values.rounds = 8;
     else if (d.rounds) ng.values.rounds = d.rounds;
     for (const k of Object.keys(ASSIGNMENT_DEFAULTS[ng.type] || {})) ng.values[k] = v === 'self' ? ASSIGNMENT_DEFAULTS[ng.type][k] : d[k];
+    if (ng.values.title === gameLabel(ng.type, v !== 'self')) ng.values.title = gameLabel(ng.type, v === 'self');
+    if (ng.values.reflect) suggestQuestions(ng);
     if (ng.type === 'pd_tournament') ng.values = { ...ng.values, include_house: v === 'self', grade_by: v === 'self' ? 'completion' : 'points' };
     for (const i of document.querySelectorAll('.settings input, .settings select')) if (i !== el) i.dataset.dirty = '';
   }
-  if (key === 'reflect' && v && !ng.values.reflection_q1) {
-    (SUGGESTED_QUESTIONS[ng.type] || []).forEach((q, i) => { ng.values[`reflection_q${i + 1}`] = q; }); // a start; every question can be changed
-  }
+  if (key === 'reflect' && v) suggestQuestions(ng);
   const stories = ng.type === 'costs' ? COST_STORIES : STORIES;
   if (key === 'story' && stories[v]) {
     ng.values = { ...ng.values, ...stories[v] };
     for (const k of Object.keys(stories[v])) { const i = document.querySelector(`[name="f_${k}"]`); if (i) i.dataset.dirty = ''; }
   }
-  if ((MARKETS.includes(ng.type) || ng.type === 'costs') && (el.type === 'number' || key === 'output' || key === 'prices')) rerender(); // refresh the summary
+  if ((MARKETS.includes(ng.type) || ng.type === 'costs' || ng.values.pace === 'self') && (el.type === 'number' || key === 'output' || key === 'prices')) rerender(); // refresh the summary
   if (el.tagName === 'SELECT' || el.type === 'checkbox') rerender(); // may show/hide dependent fields
 });
 on('create-game', async () => {

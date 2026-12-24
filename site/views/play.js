@@ -1,17 +1,20 @@
 import { html, store, setState, setUi, on, toast, announce, rerender, plural } from '../lib/dom.js';
 import { rpc, watchSession } from '../lib/api.js';
-import { GAME_LABELS, GAME_INFO, quizFor, quizTable, normalizeConfig } from '../lib/games.js';
+import { gameLabel, gameShort, GAME_INFO, quizFor, quizTable, normalizeConfig } from '../lib/games.js';
 import { syncClock, focusHeading } from '../app.js';
-import { isSelfPaced } from '../lib/engine.js';
+import { isSelfPaced, PARTNER_GAMES } from '../lib/engine.js';
 import { statusChip } from './student.js';
 import { decisionPanel, lastResult, historyBlock, publicBlock, finalBlock, stageLabel, roundsTotal, spokenResult } from './panels.js';
 import { renderSolo, soloTitle, assignmentFacts, submitSolo } from './solo.js';
+import { renderOffer } from './offers.js';
 import { renderLab } from './lab.js';
 import { reflectionBlock } from './reflection.js';
 import { demoSubmit, demoPass, soloDemoJoin } from '../lib/demo.js';
 import { startChatPolling, stopChatPolling, commonsLoaded } from './commons.js';
 import { scene } from './scenes.js';
 import { dueText, fmtDue } from '../lib/due.js';
+
+const label = (s) => gameLabel(s.game_type, isSelfPaced(s.game_type, s.config));
 
 let stopWatch = null;
 let currentId = null;
@@ -20,7 +23,7 @@ let loading = false, again = false;
 export function enterPlay(id) {
   currentId = id;
   setState({ game: null });
-  store.ui.quiz = null; store.ui.preview = null; store.ui.pg = null; store.ui.peek = null; store.ui.soloMoved = null; store.ui.lab = null; store.ui.refl = null;
+  store.ui.quiz = null; store.ui.preview = null; store.ui.pg = null; store.ui.peek = null; store.ui.soloMoved = null; store.ui.lab = null; store.ui.refl = null; store.ui.offer = null;
   load();
   stopWatch = watchSession(id, { onChange: load, onSaved: savedElsewhere });
   startChatPolling();
@@ -54,7 +57,7 @@ async function load() {
     const stageKey = g.session ? `${g.session.round_no}:${g.session.stage}:${g.session.status}` : '';
     if (prev && prev._stageKey !== stageKey) { store.ui.preview = null; store.ui.pg = null; }
     g._stageKey = stageKey;
-    if (prev?.session && !g.solo && prev._stageKey !== stageKey) roundChanged(prev, g);
+    if (prev?.session && !g.solo && !g.offer && prev._stageKey !== stageKey) roundChanged(prev, g);
     setState({ game: g });
     commonsLoaded(g);
   } catch (e) {
@@ -88,9 +91,10 @@ export function playTitle() {
   if (!g?.session) return '';
   const s = g.session;
   const cfg = normalizeConfig(s.game_type, s.config);
-  if (!g.joined || s.status === 'finished') return s.title;
+  if (!g.joined || s.status === 'finished') return g.offer?.result ? `${s.title}: your result` : s.title;
   if (!g.me?.passed_check) return `${s.title}: quick check`;
   if (g.solo) return soloTitle(g, cfg);
+  if (g.offer) return s.title;
   const total = roundsTotal(s.game_type, cfg);
   return s.round_no > 0 && s.game_type !== 'costs' && s.stage !== 'writing' ? `${s.title}, round ${s.round_no}${total ? ` of ${total}` : ''}` : s.title;
 }
@@ -118,6 +122,7 @@ export function renderPlay() {
     ${s.closes_at && s.status !== 'finished' && !g.demo ? dueBanner(g) : ''}
     ${!g.joined ? intro(g, cfg)
       : g.solo && (s.status === 'finished' || g.me.passed_check) ? renderSolo(g, cfg) // closed or not: the student's own score and review
+      : g.offer && (s.status === 'finished' || g.me.passed_check) ? renderOffer(g, cfg)
       : s.status === 'finished' ? finished(g, cfg)
       : !g.me.passed_check ? quiz(g, cfg)
       : s.status === 'lobby' ? lobby(g, cfg)
@@ -130,6 +135,7 @@ export function renderPlay() {
 const AT_DUE = {
   costs: "If you haven't submitted by then, your saved work is scored as it stands.",
   pd_tournament: 'Submit your strategy before then. A draft does not count.',
+  ultimatum: 'After that, classmates are matched and your result shows here.',
 };
 function dueBanner(g) {
   const iso = g.session.closes_at;
@@ -137,7 +143,7 @@ function dueBanner(g) {
   const soon = left > 0 && left < 864e5;
   return html`<p class="due-banner ${left <= 0 ? 'past' : soon ? 'soon' : ''}">${left <= 0
     ? html`The due date (${fmtDue(iso)}) has passed. ${g.session.game_type === 'pd_tournament' ? 'Your instructor will run the tournament.' : 'This assignment is closed for you.'}`
-    : html`<strong>${dueText(iso)}</strong>${g.session.extended ? ' (your extension)' : ''}${soon ? ' (less than a day left)' : ''}. ${g.solo ? 'Rounds you have not played by then earn 0.' : AT_DUE[g.session.game_type] || ''}`}</p>`;
+    : html`<strong>${dueText(iso)}</strong>${g.session.extended ? ' (your extension)' : ''}${soon ? ' (less than a day left)' : ''}. ${g.solo && PARTNER_GAMES.includes(g.session.game_type) ? 'If you have not finished by then, you earn the share of the game you played.' : g.solo ? 'Rounds you have not played by then earn 0.' : AT_DUE[g.session.game_type] || ''}`}</p>`;
 }
 
 function joinClassPage(h) {
@@ -177,10 +183,10 @@ function intro(g, cfg) {
   const canJoin = s.status === 'lobby' || (s.status !== 'finished' && !late && (s.team_mode === 'teams' || selfPaced || writing));
   return html`<section class="intro">
     ${scene(s.game_type, cfg)}
-    ${!s.title.startsWith(GAME_LABELS[s.game_type]) ? html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>` : ''}
+    ${!s.title.startsWith(label(s)) ? html`<p class="kicker">${label(s)}</p>` : ''}
     <h1>${s.title}</h1>
     ${selfPaced ? '' : statusChip(s.status)}
-    <p class="lede">${GAME_INFO[s.game_type].short}</p>
+    <p class="lede">${gameShort(s.game_type, cfg)}</p>
     ${selfPaced ? assignmentFacts(g, cfg) : ''}
     ${selfPaced ? html`<h2>How the game works</h2>` : ''}
     ${rulesList(s, cfg)}
@@ -204,7 +210,7 @@ function quiz(g, cfg) {
   const qz = store.ui.quiz;
   return html`<section class="quiz">
     ${scene(s.game_type, cfg)}
-    <p class="kicker">${s.title.startsWith(GAME_LABELS[s.game_type]) ? s.title : `${GAME_LABELS[s.game_type]}: ${s.title}`}</p>
+    <p class="kicker">${s.title.startsWith(label(s)) ? s.title : `${label(s)}: ${s.title}`}</p>
     <h1>How this game works</h1>
     ${rulesList(s, cfg)}
     <h2>Quick check</h2>
@@ -259,7 +265,7 @@ function lobby(g, cfg) {
   if (s.team_mode !== 'teams') {
     return html`<section class="waiting">
       ${scene(s.game_type, cfg)}
-      ${!s.title.startsWith(GAME_LABELS[s.game_type]) ? html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>` : ''}
+      ${!s.title.startsWith(label(s)) ? html`<p class="kicker">${label(s)}</p>` : ''}
       <h1>${s.title}</h1>
       <div class="pulse" aria-hidden="true"></div>
       <p class="lede">You're in. The game starts when your instructor is ready.</p>
@@ -268,7 +274,7 @@ function lobby(g, cfg) {
     </section>`;
   }
   return html`<section class="teams">
-    ${!s.title.startsWith(GAME_LABELS[s.game_type]) ? html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>` : ''}
+    ${!s.title.startsWith(label(s)) ? html`<p class="kicker">${label(s)}</p>` : ''}
     <h1>${s.title}</h1>
     <p class="lede">Form a team of up to ${s.team_cap}. Anyone without a team when the game starts is placed in one automatically.</p>
     ${teamPicker(g, true)}
@@ -341,7 +347,7 @@ function live(g, cfg) {
     return html`
       ${scene(s.game_type, cfg)}
       <section class="live-head">
-        <div class="lh-title">${!s.title.startsWith(GAME_LABELS[s.game_type]) ? html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>` : ''}<h1>${s.title}</h1></div>
+        <div class="lh-title">${!s.title.startsWith(label(s)) ? html`<p class="kicker">${label(s)}</p>` : ''}<h1>${s.title}</h1></div>
       </section>
       ${isSelfPaced(s.game_type, cfg) ? '' : timerBar(s)}
       ${s.team_mode === 'teams' && g.team ? html`<div class="teamstrip"><strong>${g.team.name}</strong>
@@ -355,7 +361,7 @@ function live(g, cfg) {
   return html`
     ${scene(s.game_type, cfg)}
     <section class="live-head">
-      <div class="lh-title">${!s.title.startsWith(GAME_LABELS[s.game_type]) ? html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>` : ''}<h1>${s.title}</h1></div>
+      <div class="lh-title">${!s.title.startsWith(label(s)) ? html`<p class="kicker">${label(s)}</p>` : ''}<h1>${s.title}</h1></div>
       <div class="round-badge"><span class="rb-n">${season || s.round_no}</span><span class="rb-of">${season ? 'season' : total ? `of ${total}` : 'round'}</span></div>
     </section>
     ${timerBar(s, s.game_type === 'commons' && s.stage === 'chat' ? 'Chat time left' : 'Time left')}
@@ -381,7 +387,7 @@ function finished(g, cfg) {
   const s = g.session;
   return html`<section class="final">
     ${scene(s.game_type, cfg)}
-    ${!s.title.startsWith(GAME_LABELS[s.game_type]) ? html`<p class="kicker">${GAME_LABELS[s.game_type]}</p>` : ''}
+    ${!s.title.startsWith(label(s)) ? html`<p class="kicker">${label(s)}</p>` : ''}
     <h1>${s.title}</h1>
     <p class="lede">Game over.</p>
     ${s.game_type === 'pd_tournament' ? renderLab(g, cfg) : finalBlock(g, cfg)}

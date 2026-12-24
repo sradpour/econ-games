@@ -1,6 +1,6 @@
 // Connects the pure game engine to the database.
 // `db.rpc(name, args)` must call a Postgres function with service-role rights and return its result.
-import { startGame, resolveStage, finishGame, scoreCostsSubmissions, closeCostsSelfPaced, isSelfPaced, isSolo, normalizeConfig } from './engine.js';
+import { startGame, resolveStage, finishGame, scoreCostsSubmissions, closeCostsSelfPaced, isSelfPaced, isSolo, isOffer, normalizeConfig } from './engine.js';
 import { soloProblem } from './solo.js';
 
 const selfPaced = (s) => isSelfPaced(s.game_type, s.config);
@@ -15,9 +15,9 @@ export async function runEngineAction(db, sessionId, action, rng = Math.random) 
 
   if (action === 'start') {
     if (s.status !== 'lobby') return { ok: false, reason: 'already started' };
-    if (isSolo(s.game_type, s.config)) {
-      // An assignment with a saved game per student: check it can be graded, then just open it.
-      const problem = soloProblem(s.game_type, s.config);
+    if (isSolo(s.game_type, s.config) || isOffer(s.game_type, s.config)) {
+      // An assignment with a saved game (or one offer) per student: check it can be graded, then just open it.
+      const problem = isOffer(s.game_type, s.config) ? null : soloProblem(s.game_type, s.config);
       if (problem) throw new Error(problem);
       const applied = await db.rpc('engine_apply', { p_session: sessionId, p_patch: {
         expect: { status: 'lobby', round_no: 0, stage: null }, config: normalizeConfig(s.game_type, s.config), required: [],
@@ -39,7 +39,7 @@ export async function runEngineAction(db, sessionId, action, rng = Math.random) 
       session: { status: 'running', round_no: g.open.round_no, stage: g.open.stage, seconds: g.open.seconds },
     };
   } else if (action === 'advance') {
-    if (!['running', 'paused'].includes(s.status) || !s.stage || s.game_type === 'pd_tournament' || isSolo(s.game_type, s.config)) {
+    if (!['running', 'paused'].includes(s.status) || !s.stage || s.game_type === 'pd_tournament' || isSolo(s.game_type, s.config) || isOffer(s.game_type, s.config)) {
       return { ok: false, reason: 'nothing to advance' };
     }
     const r = resolveStage({
