@@ -1,6 +1,6 @@
 // Ultimatum and dictator assignments, student side: one offer (and the smallest offer you would accept), then the result
 // once classmates have been matched. There are no computer players.
-import { html, store, setState, on, announce, rerender, money, num, pct } from '../lib/dom.js';
+import { html, store, setState, on, announce, rerender, money, num, pct, plural } from '../lib/dom.js';
 import { rpc } from '../lib/api.js';
 import { gameLabel, GAME_INFO } from '../lib/games.js';
 import { classOffers } from '../lib/offers.js';
@@ -81,7 +81,7 @@ export function classTable(c, cl, mine = null) {
   const row = (r) => (t.step === 1 ? usd(r.from) : r.from === r.to ? usd(r.from) : `${usd(r.from)} to ${usd(r.to)}`);
   const at = mine ? t.rows.find((r) => mine.offer >= r.from && mine.offer <= r.to) : null;
   return html`<section class="card"><h2>What the class did</h2>
-    <p>${cl.students} students took part. On average they ${dictator ? 'gave' : 'offered'} <strong>${money(t.average, 2)}</strong> of ${usd(c.pie)}.</p>
+    <p>${plural(cl.students, 'student')} took part. The average ${dictator ? 'gift' : 'offer'} was <strong>${money(t.average, 2)}</strong> of ${usd(c.pie)}.</p>
     <div class="scroll"><table class="mini review wraps"><caption class="sr">The class's ${dictator ? 'choices' : 'offers, and how many students would accept each offer'}</caption>
       <thead><tr><th scope="col">${dictator ? 'Gave' : 'Offer'}</th><th scope="col">Students who chose it</th>${dictator ? '' : html`<th scope="col">Students who would accept${t.step > 1 ? ' the lowest of these' : ' it'}</th><th scope="col">What it earns on average</th>`}</tr></thead>
       <tbody>${t.rows.map((r) => html`<tr><th scope="row">${row(r)}${r === at ? ' (you)' : ''}</th><td>${r.made}</td>${dictator ? '' : html`<td>${pct(r.accept)}</td><td>${money(r.earns, 2)}</td>`}</tr>`)}</tbody></table></div>

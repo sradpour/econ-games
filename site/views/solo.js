@@ -1,6 +1,6 @@
 // Assignment mode, student side: instructions, one round at a time at the student's own pace, then the review.
 // The server plays the rounds; this file only shows what it sends back.
-import { html, store, setState, on, announce, money, num } from '../lib/dom.js';
+import { html, store, setState, on, announce, money, num, plural } from '../lib/dom.js';
 import { playAssignment } from '../lib/api.js';
 import { gameLabel, GAME_INFO, roundTable, brandTable, customersAt, rivalsAverage } from '../lib/games.js';
 import { attemptLimit, reflectionQuestions, isOffer } from '../lib/engine.js';
@@ -257,7 +257,7 @@ function referenceBlock(c, a) {
   const ref = rows.map((r) => r.review.reference), sum = (list) => list.reduce((x, y) => x + y, 0);
   const spent = ref.filter((x) => x.branding > 0).length, each = Math.max(...ref.map((x) => x.branding));
   return html`<h2 class="h3">The plan your score is compared with</h2>
-    <p>${spent ? `Spend ${money(each)} on branding in each of the first ${spent} rounds${spent < c.rounds ? ', then nothing, because a brand is worth nothing after the last round' : ''}.` : 'Spend nothing on branding.'} Each round, set the price and output that would be best if rivals kept last round's prices. Against your rivals, that plan earned <strong>${money(sum(ref.map((x) => x.profit)), 2)}</strong>${rows.length < c.rounds ? ` in the ${rows.length} rounds you played` : ''}. You earned <strong>${money(sum(rows.map((r) => r.result.profit)), 2)}</strong> and spent ${money(sum(rows.map((r) => r.result.branding || 0)))} on branding; the plan spent ${money(sum(ref.map((x) => x.branding)))}.</p>
+    <p>${spent ? `Spend ${money(each)} on branding in ${spent === 1 ? 'the first round' : `each of the first ${spent} rounds`}${spent < c.rounds ? ', then nothing, because a brand is worth nothing after the last round' : ''}.` : 'Spend nothing on branding.'} Each round, set the price and output that would be best if rivals kept last round's prices. Against your rivals, that plan earned <strong>${money(sum(ref.map((x) => x.profit)), 2)}</strong>${rows.length < c.rounds ? ` in the ${plural(rows.length, 'round')} you played` : ''}. You earned <strong>${money(sum(rows.map((r) => r.result.profit)), 2)}</strong> and spent ${money(sum(rows.map((r) => r.result.branding || 0)))} on branding; the plan spent ${money(sum(ref.map((x) => x.branding)))}.</p>
     <details class="rivals"><summary>See the plan round by round</summary><div class="scroll"><table class="mini review"><caption class="sr">Your choices beside the plan, by round</caption>
       <thead><tr><th scope="col">Round</th><th scope="col">Your branding</th><th scope="col">Plan: branding</th><th scope="col">Your profit</th><th scope="col">Plan: choice</th><th scope="col">Plan: profit</th></tr></thead>
       <tbody>${rows.map(({ round_no, result: r, review: v }) => html`<tr><th scope="row">${round_no}</th><td>${money(r.branding || 0)}</td><td>${money(v.reference.branding)}</td><td class="${r.profit < 0 ? 'neg' : ''}">${money(r.profit, 2)}</td><td>${v.reference.price === null ? 'Sit out' : `${num(v.reference.quantity)} at ${money(v.reference.price, 2)}`}</td><td>${money(v.reference.profit, 2)}</td></tr>`)}</tbody></table></div></details>`;

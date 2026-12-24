@@ -9,6 +9,9 @@ import { moveStrip, payoffMatrix } from './panels.js';
 import { reloadGame } from './play.js';
 
 const lab = () => store.ui.lab || {};
+/** The translator's explanation, or what to do when it gave none. */
+export const explained = (text) => (text?.trim() ? html`<div class="explain">${text.split('\n').filter(Boolean).map((l) => html`<p>${l}</p>`)}</div>`
+  : html`<p class="note">The translator did not explain this strategy. Test it in step 3 and check that each move is what you would do, or press "Translate again" for an explanation.</p>`);
 
 export function renderLab(g, c) {
   if (g.session.status === 'finished') return tournamentResults(g);
@@ -53,7 +56,7 @@ export function renderLab(g, c) {
         <label>Strategy name <input name="sname" maxlength="40" value="${sname}" data-input="lab-name" placeholder="e.g. Forgiving Fox" required>
           <span class="help">Shown on the tournament scoreboard.</span></label>
         <label for="lab_desc">Your strategy in plain English</label>
-        <textarea id="lab_desc" name="description" rows="5" maxlength="3000" data-input="lab-desc" placeholder="In plain English: what do you do in the first round? How do you react to what the other player did? Do you ever forgive, punish, or change your mind? Be as specific as you can.">${description}</textarea>
+        <textarea id="lab_desc" name="description" rows="5" maxlength="3000" data-input="lab-desc" required placeholder="In plain English: what do you do in the first round? How do you react to what the other player did? Do you ever forgive, punish, or change your mind? Be as specific as you can.">${description}</textarea>
         <button class="primary" type="submit" ${L.translating ? 'disabled' : ''}>${L.translating ? `Translating… ${Math.round((Date.now() - L.translateStarted) / 1000)} s` : code ? 'Translate again' : 'Translate'}</button>
         ${L.translating ? html`<p class="small muted">Sent to Google's Gemini; waiting for its answer. This usually takes 5–20 seconds. If nothing comes back within 90 seconds you'll see an error here.</p>` : ''}
         ${L.translateError ? html`<p class="error">${L.translateError}</p>` : ''}
@@ -64,7 +67,7 @@ export function renderLab(g, c) {
 
     ${code ? html`<section class="card lab-step">
       <h2>2. Check it does what you meant</h2>
-      ${explanation ? html`<div class="explain">${explanation.split('\n').filter(Boolean).map((l) => html`<p>${l}</p>`)}</div>` : ''}
+      ${explained(explanation)}
       ${L.assumptions?.length ? html`<div class="note"><strong>Assumptions the translator made:</strong><ul>${L.assumptions.map((a) => html`<li>${a}</li>`)}</ul></div>` : ''}
       <form data-action="fix-translation" class="stack">
         <label>Not right? Say what's wrong <textarea name="feedback" rows="2" placeholder="It should forgive after two rounds, not one."></textarea></label>

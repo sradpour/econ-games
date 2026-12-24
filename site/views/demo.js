@@ -7,7 +7,7 @@ import { HOUSE, testStrategy, runTournament, computerName } from '../lib/pd.js';
 import { translateStrategy } from '../lib/api.js';
 import { renderPlay } from './play.js';
 import { scene } from './scenes.js';
-import { testTable, tournamentResults } from './lab.js';
+import { testTable, tournamentResults, explained } from './lab.js';
 import { payoffMatrix } from './panels.js';
 import { go } from '../app.js';
 
@@ -112,7 +112,7 @@ function tournamentDemo() {
       <form data-action="tdemo-translate" class="stack">
         <label>Strategy name <input name="sname" maxlength="40" value="${ui.name || ''}" data-input="tdemo-name" placeholder="Give it a name"></label>
         <label for="td_desc">Your strategy in plain English</label>
-        <textarea id="td_desc" name="description" rows="5" maxlength="3000" data-input="tdemo-desc" placeholder="In plain English: what do you do in the first round? How do you react to what the other player did? Do you ever forgive, punish, or change your mind? Be as specific as you can.">${ui.description || ''}</textarea>
+        <textarea id="td_desc" name="description" rows="5" maxlength="3000" data-input="tdemo-desc" required placeholder="In plain English: what do you do in the first round? How do you react to what the other player did? Do you ever forgive, punish, or change your mind? Be as specific as you can.">${ui.description || ''}</textarea>
         <button class="primary" type="submit" ${ui.translating ? 'disabled' : ''}>${ui.translating ? `Translating… ${Math.round((Date.now() - ui.started) / 1000)} s` : ui.code ? 'Translate again' : 'Translate'}</button>
         ${ui.translating ? html`<p class="small muted">Sent to Google's Gemini; this usually takes 5–20 seconds.</p>` : ''}
         ${ui.translateError ? html`<p class="error">${ui.translateError}</p>` : ''}
@@ -120,7 +120,7 @@ function tournamentDemo() {
     </section>
     ${ui.code ? html`<section class="card lab-step">
       <h2>2. Check it does what you meant</h2>
-      ${ui.explanation ? html`<div class="explain">${ui.explanation.split('\n').filter(Boolean).map((l) => html`<p>${l}</p>`)}</div>` : ''}
+      ${explained(ui.explanation)}
       ${ui.assumptions?.length ? html`<div class="note"><strong>Assumptions the translator made:</strong><ul>${ui.assumptions.map((a) => html`<li>${a}</li>`)}</ul></div>` : ''}
       <form data-action="tdemo-fix" class="stack">
         <label>Not right? Say what's wrong <textarea name="feedback" rows="2" placeholder="It should forgive after two rounds, not one."></textarea></label>

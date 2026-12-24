@@ -3,6 +3,7 @@
 //  - POST /rpc/<fn>   runs a database function as the user in the x-dev-user header
 //  - POST /dev/login  creates a fake user (email/name) and returns its id
 //  - runs the game engine loop (what pg_cron + the edge function do in production)
+import { readTranslation } from '../supabase/functions/translate-strategy/translation.js';
 import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -95,7 +96,9 @@ export function startServer(port = PORT) {
             : 'function strategy(myMoves, theirMoves, round) {\n  // copy their last move\n  if (round === 1) return "C";\n  return theirMoves[theirMoves.length - 1];\n}';
           if (body.session_id) await rpc('consume_translation', { p_session: body.session_id }, req.headers['x-dev-user']);
           else await rpc('consume_demo_translation', {}, req.headers['x-dev-user']);
-          return send(200, { code, explanation: '1. (Local test translator) ' + (d.includes('always defect') ? 'Always defect.' : 'Cooperate first, then copy their last move.'), assumptions: [] });
+          // The answer goes through the same reader as Gemini's, which sends the explanation as text or as a list.
+          const steps = ['(Local test translator)', ...(d.includes('always defect') ? ['Always defect.'] : ['Cooperate first.', 'Then copy their last move.'])];
+          return send(200, readTranslation(JSON.stringify({ code, explanation: d.includes('no explanation') ? '' : steps, assumptions: [] })));
         }
         if (url.pathname === '/dev/assignment') {
           try { return send(200, await solo(req.headers['x-dev-user'] || null, body)); }
